@@ -1,0 +1,20 @@
+package model;
+
+public record Vehicle(long id, int origin, int destination, Lane lane, int speed, int remainingToExit) {
+    public Vehicle {
+        if (id < 0 || origin < 0 || origin >= 4 || destination < 0 || destination >= 4) {
+            throw new IllegalArgumentException("Vehicle id and arm indexes are invalid.");
+        }
+        if (lane == null || speed < 0 || remainingToExit < 0) {
+            throw new IllegalArgumentException("Vehicle lane and speed are invalid.");
+        }
+    }
+
+    public Vehicle withSpeed(int newSpeed) {
+        return new Vehicle(id, origin, destination, lane, newSpeed, remainingToExit);
+    }
+
+    public Vehicle afterRingMovement(int newSpeed) {
+        return new Vehicle(id, origin, destination, lane, newSpeed, remainingToExit - newSpeed);
+    }
+}
