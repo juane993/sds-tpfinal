@@ -8,7 +8,7 @@ import simulation.RoundaboutSimulation;
 
 public class Main {
     private static final SimulationConfig DEFAULT_CONFIG =
-            new SimulationConfig(8, 100, 1.2, 3, 0.2, 0.25, 42);
+            new SimulationConfig(8, 100, 1.2, 3, 12, 0.2, 0.25, 42);
     private static final int DEFAULT_STEPS = 40;
     private static final Path DEFAULT_CSV_PATH = Path.of("simulation-results.csv");
 
@@ -17,9 +17,9 @@ public class Main {
             printUsage();
             return;
         }
-        if (args.length != 0 && args.length != 8 && args.length != 9) {
+        if (args.length != 0 && args.length != 9 && args.length != 10) {
             printUsage();
-            throw new IllegalArgumentException("Expected either no arguments or eight or nine simulation parameters.");
+            throw new IllegalArgumentException("Expected either no arguments or nine or ten simulation parameters.");
         }
 
         SimulationConfig config = args.length == 0
@@ -29,11 +29,12 @@ public class Main {
                         Integer.parseInt(args[1]),
                         Double.parseDouble(args[2]),
                         Integer.parseInt(args[3]),
-                        Double.parseDouble(args[4]),
+                        Integer.parseInt(args[4]),
                         Double.parseDouble(args[5]),
-                        Long.parseLong(args[7]));
-        int steps = args.length == 0 ? DEFAULT_STEPS : Integer.parseInt(args[6]);
-        Path csvPath = args.length == 9 ? Path.of(args[8]) : DEFAULT_CSV_PATH;
+                        Double.parseDouble(args[6]),
+                        Long.parseLong(args[8]));
+        int steps = args.length == 0 ? DEFAULT_STEPS : Integer.parseInt(args[7]);
+        Path csvPath = args.length == 10 ? Path.of(args[9]) : DEFAULT_CSV_PATH;
         if (steps < 0) {
             throw new IllegalArgumentException("Number of steps must be non-negative.");
         }
@@ -56,11 +57,12 @@ public class Main {
 
     private static void printUsage() {
         System.out.println("Two-lane, four-arm Nagel-Schreckenberg roundabout simulation");
-        System.out.println("Usage: java Main [laneCellsTotal ringCellsTotal outerRadiusRatio maxSpeed brakeProbability spawnProbability steps seed [outputCsv]]");
-        System.out.println("Defaults: 8 100 1.2 3 0.2 0.25 40 42");
+        System.out.println("Usage: java Main [laneCellsTotal ringCellsTotal outerRadiusRatio maxSpeed laneChangeThresholdCells brakeProbability spawnProbability steps seed [outputCsv]]");
+        System.out.println("Defaults: 8 100 1.2 3 12 0.2 0.25 40 42");
         System.out.println("laneCellsTotal: cells in each inbound and outbound lane.");
         System.out.println("ringCellsTotal: total cells across both circular lanes.");
         System.out.println("outerRadiusRatio: outer circle radius divided by inner circle radius.");
+        System.out.println("laneChangeThresholdCells: remaining ring cells before requesting an outer-lane change.");
         System.out.println("brakeProbability: chance a moving car randomly slows by one cell per step.");
         System.out.println("spawnProbability: chance of one spawn attempt on each arm per step.");
         System.out.println("outputCsv: optional file path; defaults to simulation-results.csv.");

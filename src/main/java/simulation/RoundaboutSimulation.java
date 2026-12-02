@@ -16,6 +16,9 @@ public final class RoundaboutSimulation {
     private static final String[] ARM_NAMES = {"N", "E", "S", "W"};
     private static final char[] DESTINATION_MARKERS = {'N', 'E', 'S', 'W'};
 
+    private record LaneChangeProposal(Vehicle vehicle, int innerPosition, int outerPosition, int remainingToExit) {
+    }
+
     private final SimulationConfig config;
     private final Random random;
     private final List<VehicleSnapshot> completedThisStep = new ArrayList<>();
@@ -124,7 +127,7 @@ public final class RoundaboutSimulation {
         return renderLane(ring[lane.index()]);
     }
 
-    // Helper function. Prints in the terminal how is the simulation going. Might be unnecessary. 
+    // Helper function. Prints in the terminal how is the simulation going. Might be unnecessary.
     public String getState() {
         StringBuilder state = new StringBuilder();
         state.append(String.format(
@@ -144,13 +147,13 @@ public final class RoundaboutSimulation {
         }
         return state.toString();
     }
-    // TODO: chequear de aca para abajo. Falta toda la logica de 
-        // ej. si estoy a x cantidad de cells de la salida, entonces...
+
     private Vehicle[][] advanceRing() {
+        Vehicle[][] currentRing = applyLaneChanges();
         Vehicle[][] next = new Vehicle[Lane.values().length][];
         for (Lane lane : Lane.values()) {
             next[lane.index()] = new Vehicle[ringLength(lane)];
-            Vehicle[] currentLane = ring[lane.index()];
+            Vehicle[] currentLane = currentRing[lane.index()];
             Vehicle[] nextLane = next[lane.index()];
             for (int position = 0; position < currentLane.length; position++) {
                 Vehicle vehicle = currentLane[position];
@@ -159,18 +162,113 @@ public final class RoundaboutSimulation {
                 }
 
                 if (vehicle.remainingToExit() == 0) {
-                    nextLane[position] = vehicle.withSpeed(0);
-                    continue;
+                    if (lane == Lane.INNER) {
+                        vehicle = vehicle.withRemainingToExit(ringLength(lane)).withSpeed(0);
+                    } else {
+                        nextLane[position] = vehicle.withSpeed(0);
+                        continue;
+                    }
                 }
 
                 int gap = distanceToNextVehicle(currentLane, position, true);
                 int speed = updateSpeed(vehicle.speed(), gap);
+                if (lane == Lane.INNER && speed >= vehicle.remainingToExit()) {
+                    vehicle = vehicle.withRemainingToExit(ringLength(lane));
+                }
                 speed = Math.min(speed, vehicle.remainingToExit());
                 int nextPosition = (position + speed) % currentLane.length;
                 putVehicle(nextLane, nextPosition, vehicle.afterRingMovement(speed));
             }
         }
         return next;
+    }
+
+    private Vehicle[][] applyLaneChanges() {
+        Vehicle[] innerLane = ring[Lane.INNER.index()];
+        Vehicle[] currentOuterLane = ring[Lane.OUTER.index()];
+        int[] proposalCounts = new int[currentOuterLane.length];
+        List<LaneChangeProposal> proposals = new ArrayList<>();
+
+        for (int position = 0; position < innerLane.length; position++) {
+            Vehicle vehicle = innerLane[position];
+            if (vehicle == null
+                    || vehicle.remainingToExit() > config.laneChangeThresholdCells()) {
+                continue;
+            }
+
+            int outerPosition = (int) Math.round(
+                    (double) position * currentOuterLane.length / innerLane.length) % currentOuterLane.length;
+            if (currentOuterLane[outerPosition] != null) {
+                continue;
+            }
+
+            int remainingToExit = distanceToExit(outerPosition, vehicle.destination(), Lane.OUTER);
+            proposals.add(new LaneChangeProposal(vehicle, position, outerPosition, remainingToExit));
+            proposalCounts[outerPosition]++;
+        }
+
+        Vehicle[] projectedOuterLane = currentOuterLane.clone();
+        for (LaneChangeProposal proposal : proposals) {
+            if (proposalCounts[proposal.outerPosition()] == 1) {
+                projectedOuterLane[proposal.outerPosition()] = proposal.vehicle();
+            }
+        }
+
+        List<LaneChangeProposal> acceptedChanges = new ArrayList<>();
+        for (LaneChangeProposal proposal : proposals) {
+            if (proposalCounts[proposal.outerPosition()] == 1
+                    && hasSafeGap(projectedOuterLane, proposal.outerPosition(), proposal.vehicle())) {
+                acceptedChanges.add(proposal);
+            }
+        }
+
+        Vehicle[][] updatedRing = new Vehicle[Lane.values().length][];
+        for (Lane lane : Lane.values()) {
+            updatedRing[lane.index()] = ring[lane.index()].clone();
+        }
+
+        Vehicle[] outerLane = updatedRing[Lane.OUTER.index()];
+        for (LaneChangeProposal proposal : acceptedChanges) {
+            updatedRing[Lane.INNER.index()][proposal.innerPosition()] = null;
+            outerLane[proposal.outerPosition()] =
+                    proposal.vehicle().inLane(Lane.OUTER, proposal.remainingToExit());
+        }
+        return updatedRing;
+    }
+
+    private boolean hasSafeGap(Vehicle[] targetLane, int targetPosition, Vehicle vehicle) {
+        if (targetLane[targetPosition] == null || targetLane[targetPosition].id() != vehicle.id()) {
+            return false;
+        }
+
+        int frontGap = distanceToNextVehicle(targetLane, targetPosition, true);
+        int requiredFrontGap = Math.min(config.maximumSpeed(), vehicle.speed() + 1);
+        if (frontGap < requiredFrontGap) {
+            return false;
+        }
+
+        int rearPosition = findPreviousVehiclePosition(targetLane, targetPosition);
+        if (rearPosition < 0) {
+            return true;
+        }
+
+        int rearGap = (targetPosition - rearPosition + targetLane.length) % targetLane.length - 1;
+        return rearGap >= targetLane[rearPosition].speed();
+    }
+
+    private int findPreviousVehiclePosition(Vehicle[] lane, int position) {
+        for (int distance = 1; distance < lane.length; distance++) {
+            int previousPosition = (position - distance + lane.length) % lane.length;
+            if (lane[previousPosition] != null) {
+                return previousPosition;
+            }
+        }
+        return -1;
+    }
+
+    private int distanceToExit(int position, int destination, Lane lane) {
+        int exitPosition = armPosition(destination, lane);
+        return (exitPosition - position + ringLength(lane)) % ringLength(lane);
     }
 
     private Vehicle[][][] advanceApproaches(Vehicle[][] nextRing) {
@@ -189,7 +287,7 @@ public final class RoundaboutSimulation {
                     int speed = updateSpeed(vehicle.speed(), gap);
                     speed = Math.min(speed, currentLane.length - 1 - position);
                     int nextPosition = Math.min(position + speed, currentLane.length - 1);
-                    putVehicle(nextLane, nextPosition, vehicle.withSpeed(speed));
+                    putVehicle(nextLane, nextPosition, vehicle.afterRoadMovement(speed));
                 }
             }
         }
@@ -221,11 +319,12 @@ public final class RoundaboutSimulation {
                                 lane,
                                 currentLane.length,
                                 speed,
+                                vehicle.distanceTravelledCells() + speed,
                                 vehicle.origin(),
                                 vehicle.destination(),
                                 true));
                     } else {
-                        putVehicle(nextLane, nextPosition, vehicle.withSpeed(speed));
+                        putVehicle(nextLane, nextPosition, vehicle.afterRoadMovement(speed));
                     }
                 }
             }
@@ -273,27 +372,22 @@ public final class RoundaboutSimulation {
                 continue;
             }
 
-            boolean outerAvailable = approaches[arm][Lane.OUTER.index()][0] == null;
-            boolean innerAvailable = approaches[arm][Lane.INNER.index()][0] == null;
-            if (!outerAvailable && !innerAvailable) {
+            int destination = random.nextInt(ARM_COUNT);
+            int exitsToDestination = (destination - arm + ARM_COUNT) % ARM_COUNT;
+            if (exitsToDestination == 0) {
+                exitsToDestination = ARM_COUNT;
+            }
+            Lane lane = exitsToDestination == 1 ? Lane.OUTER : Lane.INNER;
+            if (approaches[arm][lane.index()][0] != null) {
                 continue;
             }
 
-            Lane lane;
-            if (outerAvailable && innerAvailable) {
-                lane = random.nextBoolean() ? Lane.OUTER : Lane.INNER;
-            } else {
-                lane = outerAvailable ? Lane.OUTER : Lane.INNER;
-            }
-
-            int destination = random.nextInt(ARM_COUNT);
-            int distanceToExit =
-                    armPosition(destination, lane) - armPosition(arm, lane);
-            if (distanceToExit <= 0) {
-                distanceToExit += ringLength(lane);
+            int distanceToExit = distanceToExit(armPosition(arm, lane), destination, lane);
+            if (distanceToExit == 0) {
+                distanceToExit = ringLength(lane);
             }
             approaches[arm][lane.index()][0] =
-                    new Vehicle(nextVehicleId++, arm, destination, lane, 0, distanceToExit);
+                    new Vehicle(nextVehicleId++, arm, destination, lane, 0, distanceToExit, 0);
             totalSpawned++;
         }
     }
@@ -355,6 +449,7 @@ public final class RoundaboutSimulation {
                         lane,
                         position,
                         vehicle.speed(),
+                        vehicle.distanceTravelledCells(),
                         vehicle.origin(),
                         vehicle.destination(),
                         false));

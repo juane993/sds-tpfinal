@@ -5,6 +5,7 @@ public record SimulationConfig(
         int ringCellsTotal,
         double outerRadiusRatio,
         int maximumSpeed,
+        int laneChangeThresholdCells,
         double brakeProbability,
         double spawnProbability,
         long seed) {
@@ -27,6 +28,11 @@ public record SimulationConfig(
         if (maximumSpeed < 0 || maximumSpeed >= Math.min(laneCellsTotal, Math.min(innerCells, outerCells))) {
             throw new IllegalArgumentException(
                     "Maximum speed must be non-negative and smaller than each lane length.");
+        }
+        if (laneChangeThresholdCells < Math.max(1, maximumSpeed)
+                || laneChangeThresholdCells >= Math.min(innerCells, outerCells)) {
+            throw new IllegalArgumentException(
+                    "Lane-change threshold must be at least maximum speed and smaller than each ring lane.");
         }
         validateProbability("Brake probability", brakeProbability);
         validateProbability("Spawn probability", spawnProbability);

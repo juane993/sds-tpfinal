@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle
+from matplotlib.patches import Circle, Polygon, Wedge
 
 
 ARM_ANGLES = {
@@ -30,6 +30,11 @@ DESTINATION_COLORS = {
     "S": "#2ca02c",
     "W": "#9467bd",
 }
+ROAD_LANE_OFFSETS = {
+    "approach": {"outer": 0.75, "inner": 1.75},
+    "exit": {"outer": -0.75, "inner": -1.75},
+}
+VEHICLE_MARKER_AREA = 24
 REQUIRED_COLUMNS = {
     "step",
     "vehicleId",
@@ -94,14 +99,26 @@ def position_to_xy(record, radii, lane_cells_total, ring_cells):
     if record["segment"] == "ring":
         angle = math.pi / 2 - 2 * math.pi * record["position"] / ring_cells[record["lane"]]
         radius = lane_radius
+        lateral_offset = 0
     else:
         angle = ARM_ANGLES[record["arm"]]
         if record["segment"] == "approach":
-            radius = lane_radius + lane_cells_total - 1 - record["position"]
+            distance_to_ring = lane_cells_total - 1 - record["position"]
+            radius = lane_radius + distance_to_ring
+            taper = min(1, distance_to_ring / 2)
         else:
-            radius = lane_radius + 1 + record["position"]
+            radius = lane_radius + record["position"]
+            taper = min(1, record["position"] / 2)
+        lateral_offset = ROAD_LANE_OFFSETS[record["segment"]][record["lane"]] * taper
 
-    return radius * math.cos(angle), radius * math.sin(angle)
+    radial_x = math.cos(angle)
+    radial_y = math.sin(angle)
+    tangent_x = -radial_y
+    tangent_y = radial_x
+    return (
+        radius * radial_x + lateral_offset * tangent_x,
+        radius * radial_y + lateral_offset * tangent_y,
+    )
 
 
 def create_animation(records_by_step, output_path, lane_cells_total, inner_cells, outer_cells, interval_ms):
@@ -117,28 +134,73 @@ def create_animation(records_by_step, output_path, lane_cells_total, inner_cells
     axes.axis("off")
     axes.set_title("Roundabout traffic by timestep")
 
-    for lane, color in (("outer", "#555555"), ("inner", "#999999")):
-        axes.add_patch(Circle((0, 0), radii[lane], fill=False, color=color, linewidth=2))
-        for arm, angle in ARM_ANGLES.items():
-            direction_x = math.cos(angle)
-            direction_y = math.sin(angle)
-            start_radius = radii[lane]
-            end_radius = start_radius + lane_cells_total + 1
-            axes.plot(
-                [start_radius * direction_x, end_radius * direction_x],
-                [start_radius * direction_y, end_radius * direction_y],
-                color="#cccccc",
-                linewidth=1,
-                zorder=0,
+    carriageway_width = 2.2
+    road_start = radii["outer"] - 1.4
+    road_end = extent - 0.8
+    for arm, angle in ARM_ANGLES.items():
+        radial = np.array([math.cos(angle), math.sin(angle)])
+        tangent = np.array([-radial[1], radial[0]])
+        for direction, offset in (("approach", 1.25), ("exit", -1.25)):
+            center_start = road_start * radial + offset * tangent
+            center_end = road_end * radial + offset * tangent
+            half_width = carriageway_width / 2
+            road_polygon = np.array(
+                [
+                    center_start - half_width * tangent,
+                    center_end - half_width * tangent,
+                    center_end + half_width * tangent,
+                    center_start + half_width * tangent,
+                ]
             )
-            if lane == "outer":
-                axes.text(
-                    (end_radius + 0.4) * direction_x,
-                    (end_radius + 0.4) * direction_y,
-                    arm,
-                    ha="center",
-                    va="center",
+            axes.add_patch(
+                Polygon(road_polygon, closed=True, facecolor="#50545a", edgecolor="none", zorder=0)
+            )
+            axes.plot(
+                [center_start[0], center_end[0]],
+                [center_start[1], center_end[1]],
+                color="#d9d9d9",
+                linewidth=0.8,
+                linestyle=(0, (5, 5)),
+                zorder=1,
+            )
+            for edge_offset in (-half_width, half_width):
+                edge_start = center_start + edge_offset * tangent
+                edge_end = center_end + edge_offset * tangent
+                axes.plot(
+                    [edge_start[0], edge_end[0]],
+                    [edge_start[1], edge_end[1]],
+                    color="#eeeeee",
+                    linewidth=0.8,
+                    zorder=1,
                 )
+
+        axes.text(
+            (road_end + 0.7) * radial[0],
+            (road_end + 0.7) * radial[1],
+            arm,
+            ha="center",
+            va="center",
+        )
+
+    radial_gap = radii["outer"] - radii["inner"]
+    ring_lane_width = min(1.0, radial_gap * 0.9)
+    for lane in ("outer", "inner"):
+        axes.add_patch(
+            Wedge(
+                (0, 0),
+                radii[lane] + ring_lane_width / 2,
+                0,
+                360,
+                width=ring_lane_width,
+                facecolor="#50545a",
+                edgecolor="#eeeeee",
+                linewidth=1,
+                zorder=2,
+            )
+        )
+        axes.add_patch(
+            Circle((0, 0), radii[lane], fill=False, color="#d9d9d9", linewidth=0.7, zorder=2)
+        )
 
     lane_scatters = {
         "outer": axes.scatter([], [], marker="o", edgecolors="black", zorder=3),
@@ -169,7 +231,7 @@ def create_animation(records_by_step, output_path, lane_cells_total, inner_cells
             ]
             scatter.set_offsets(np.asarray(coordinates, dtype=float).reshape((-1, 2)))
             scatter.set_facecolors([DESTINATION_COLORS[vehicle["destination"]] for vehicle in lane_vehicles])
-            scatter.set_sizes([55 + 25 * vehicle["velocity"] for vehicle in lane_vehicles])
+            scatter.set_sizes([VEHICLE_MARKER_AREA] * len(lane_vehicles))
 
         completed = [vehicle for vehicle in vehicles if vehicle["completed"]]
         completed_coordinates = [
@@ -194,8 +256,8 @@ def create_animation(records_by_step, output_path, lane_cells_total, inner_cells
         "<!doctype html><html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         "<title>Roundabout traffic animation</title></head><body>"
-        "<p>Color shows destination, marker shape shows lane, marker size shows velocity; "
-        "an X marks a vehicle completing its trip.</p>"
+        "<p>Each arm shows separate two-lane approach and exit carriageways. "
+        "Color shows destination, marker shape shows ring lane, and an X marks a completed trip.</p>"
         f"{animation_html}</body></html>"
     )
     output_path.write_text(page, encoding="utf-8")

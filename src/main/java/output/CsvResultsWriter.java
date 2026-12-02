@@ -20,7 +20,7 @@ public final class CsvResultsWriter implements Closeable {
 
     public CsvResultsWriter(Path path) throws IOException {
         this.writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
-        writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity",
+        writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity", "distanceTravelledCells",
                 "origin", "destination", "completed");
     }
 
@@ -35,6 +35,7 @@ public final class CsvResultsWriter implements Closeable {
                     snapshot.lane().label(),
                     Integer.toString(snapshot.position()),
                     Integer.toString(snapshot.velocity()),
+                    Long.toString(snapshot.distanceTravelledCells()),
                     ARM_NAMES[snapshot.origin()],
                     ARM_NAMES[snapshot.destination()],
                     Boolean.toString(snapshot.completed()));
