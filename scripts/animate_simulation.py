@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a standalone HTML animation from per-vehicle simulation CSV data."""
+"""Create HTML and MP4 animations from per-vehicle simulation CSV data."""
 
 import argparse
 import csv
@@ -11,11 +11,14 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import imageio_ffmpeg
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Polygon, Wedge
+
+matplotlib.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
 
 
 ARM_ANGLES = {
@@ -121,7 +124,17 @@ def position_to_xy(record, radii, lane_cells_total, ring_cells):
     )
 
 
-def create_animation(records_by_step, output_path, lane_cells_total, inner_cells, outer_cells, interval_ms):
+def create_animation(
+    records_by_step,
+    output_path,
+    mp4_output_path,
+    lane_cells_total,
+    inner_cells,
+    outer_cells,
+    interval_ms,
+):
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    mp4_output_path.parent.mkdir(parents=True, exist_ok=True)
     ring_cells = {"inner": inner_cells, "outer": outer_cells}
     radii = {lane: count / (2 * math.pi) for lane, count in ring_cells.items()}
     outer_radius = radii["outer"]
@@ -251,6 +264,7 @@ def create_animation(records_by_step, output_path, lane_cells_total, inner_cells
         repeat=False,
     )
     fps = max(1, round(1000 / interval_ms))
+    animation.save(mp4_output_path, writer="ffmpeg", fps=fps)
     animation_html = animation.to_jshtml(fps=fps, default_mode="once")
     page = (
         "<!doctype html><html><head><meta charset=\"utf-8\">"
@@ -267,7 +281,8 @@ def create_animation(records_by_step, output_path, lane_cells_total, inner_cells
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Vehicle trajectory CSV produced by the simulator.")
-    parser.add_argument("--output", type=Path, default=Path("roundabout-animation.html"))
+    parser.add_argument("--output", type=Path, default=Path("output", "roundabout-animation.html"))
+    parser.add_argument("--mp4-output", type=Path, default=Path("output", "roundabout-animation.mp4"))
     parser.add_argument("--lane-cells-total", type=int, default=8)
     parser.add_argument("--ring-cells-total", type=int, default=100)
     parser.add_argument("--outer-radius-ratio", type=float, default=1.2)
@@ -295,6 +310,7 @@ def main():
         create_animation(
             records_by_step,
             args.output,
+            args.mp4_output,
             args.lane_cells_total,
             inner_cells,
             outer_cells,
@@ -303,7 +319,8 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    print(f"Animation saved to {args.output.resolve()}")
+    print(f"HTML animation saved to {args.output.resolve()}")
+    print(f"MP4 animation saved to {args.mp4_output.resolve()}")
 
 
 if __name__ == "__main__":

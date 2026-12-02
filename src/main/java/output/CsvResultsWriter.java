@@ -19,6 +19,10 @@ public final class CsvResultsWriter implements Closeable {
     private final BufferedWriter writer;
 
     public CsvResultsWriter(Path path) throws IOException {
+        Path parentDirectory = path.toAbsolutePath().getParent();
+        if (parentDirectory != null) {
+            Files.createDirectories(parentDirectory);
+        }
         this.writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
         writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity", "distanceTravelledCells",
                 "origin", "destination", "completed");

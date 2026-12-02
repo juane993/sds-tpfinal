@@ -10,7 +10,7 @@ public class Main {
     private static final SimulationConfig DEFAULT_CONFIG =
             new SimulationConfig(8, 100, 1.2, 3, 12, 0.2, 0.25, 42);
     private static final int DEFAULT_STEPS = 40;
-    private static final Path DEFAULT_CSV_PATH = Path.of("simulation-results.csv");
+    private static final Path DEFAULT_CSV_PATH = Path.of("output", "simulation-results.csv");
 
     public static void main(String[] args) throws IOException {
         if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
@@ -65,6 +65,6 @@ public class Main {
         System.out.println("laneChangeThresholdCells: remaining ring cells before requesting an outer-lane change.");
         System.out.println("brakeProbability: chance a moving car randomly slows by one cell per step.");
         System.out.println("spawnProbability: chance of one spawn attempt on each arm per step.");
-        System.out.println("outputCsv: optional file path; defaults to simulation-results.csv.");
+        System.out.println("outputCsv: optional file path; defaults to output/simulation-results.csv.");
     }
 }
