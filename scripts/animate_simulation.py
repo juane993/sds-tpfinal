@@ -33,9 +33,9 @@ DESTINATION_COLORS = {
     "S": "#2ca02c",
     "W": "#9467bd",
 }
-ROAD_LANE_OFFSETS = {
-    "approach": {"outer": 0.75, "inner": 1.75},
-    "exit": {"outer": -0.75, "inner": -1.75},
+ROAD_CENTER_OFFSETS = {
+    "approach": 1.25,
+    "exit": -1.25,
 }
 VEHICLE_MARKER_AREA = 24
 REQUIRED_COLUMNS = {
@@ -98,21 +98,20 @@ def load_vehicle_records(csv_path):
 
 
 def position_to_xy(record, radii, lane_cells_total, ring_cells):
-    lane_radius = radii[record["lane"]]
     if record["segment"] == "ring":
+        lane_radius = radii[record["lane"]]
         angle = math.pi / 2 - 2 * math.pi * record["position"] / ring_cells[record["lane"]]
         radius = lane_radius
         lateral_offset = 0
     else:
         angle = ARM_ANGLES[record["arm"]]
+        road_radius = (radii["inner"] + radii["outer"]) / 2
         if record["segment"] == "approach":
             distance_to_ring = lane_cells_total - 1 - record["position"]
-            radius = lane_radius + distance_to_ring
-            taper = min(1, distance_to_ring / 2)
+            radius = road_radius + distance_to_ring
         else:
-            radius = lane_radius + record["position"]
-            taper = min(1, record["position"] / 2)
-        lateral_offset = ROAD_LANE_OFFSETS[record["segment"]][record["lane"]] * taper
+            radius = road_radius + record["position"]
+        lateral_offset = ROAD_CENTER_OFFSETS[record["segment"]]
 
     radial_x = math.cos(angle)
     radial_y = math.sin(angle)
@@ -153,7 +152,7 @@ def create_animation(
     for arm, angle in ARM_ANGLES.items():
         radial = np.array([math.cos(angle), math.sin(angle)])
         tangent = np.array([-radial[1], radial[0]])
-        for direction, offset in (("approach", 1.25), ("exit", -1.25)):
+        for offset in ROAD_CENTER_OFFSETS.values():
             center_start = road_start * radial + offset * tangent
             center_end = road_end * radial + offset * tangent
             half_width = carriageway_width / 2
@@ -167,14 +166,6 @@ def create_animation(
             )
             axes.add_patch(
                 Polygon(road_polygon, closed=True, facecolor="#50545a", edgecolor="none", zorder=0)
-            )
-            axes.plot(
-                [center_start[0], center_end[0]],
-                [center_start[1], center_end[1]],
-                color="#d9d9d9",
-                linewidth=0.8,
-                linestyle=(0, (5, 5)),
-                zorder=1,
             )
             for edge_offset in (-half_width, half_width):
                 edge_start = center_start + edge_offset * tangent
@@ -270,8 +261,9 @@ def create_animation(
         "<!doctype html><html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         "<title>Roundabout traffic animation</title></head><body>"
-        "<p>Each arm shows separate two-lane approach and exit carriageways. "
-        "Color shows destination, marker shape shows ring lane, and an X marks a completed trip.</p>"
+        "<p>Each arm shows one inbound and one outbound lane. "
+        "Color shows destination, marker shape shows assigned ring lane, "
+        "and an X marks a completed trip.</p>"
         f"{animation_html}</body></html>"
     )
     output_path.write_text(page, encoding="utf-8")

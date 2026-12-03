@@ -6,7 +6,6 @@ public record SimulationConfig(
         double outerRadiusRatio,
         int maximumSpeed,
         int laneChangeThresholdCells,
-        double brakeProbability,
         double spawnProbability,
         long seed) {
 
@@ -34,7 +33,6 @@ public record SimulationConfig(
             throw new IllegalArgumentException(
                     "Lane-change threshold must be at least maximum speed and smaller than each ring lane.");
         }
-        validateProbability("Brake probability", brakeProbability);
         validateProbability("Spawn probability", spawnProbability);
     }
 

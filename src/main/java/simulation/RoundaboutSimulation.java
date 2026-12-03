@@ -8,10 +8,8 @@ import model.VehicleSnapshot;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 
 public final class RoundaboutSimulation {
     private static final int ARM_COUNT = 4;
@@ -24,7 +22,6 @@ public final class RoundaboutSimulation {
     private final SimulationConfig config;
     private final Random random;
     private final List<VehicleSnapshot> completedThisStep = new ArrayList<>();
-    private final Set<Long> circulatingAtMinimumSpeed = new HashSet<>();
     private Vehicle[][] approaches;
     private Vehicle[][] ring;
     private Vehicle[][] exits;
@@ -135,18 +132,16 @@ public final class RoundaboutSimulation {
                         int destination = vehicle.destination();
                         if (nextExits[destination][0] == null && !reservedExitArms[destination]) {
                             reservedExitArms[destination] = true;
-                            nextLane[position] = vehicle;
-                            continue;
+                        } else {
+                            vehicle = vehicle.withSpeed(0);
                         }
-                        circulatingAtMinimumSpeed.add(vehicle.id());
-                        vehicle = vehicle.withRemainingToExit(ringLength(lane));
+                        nextLane[position] = vehicle;
+                        continue;
                     }
                 }
 
                 int gap = distanceToNextVehicle(currentLane, position, true);
-                int speed = circulatingAtMinimumSpeed.contains(vehicle.id())
-                        ? Math.min(config.maximumSpeed(), Math.min(1, gap))
-                        : updateSpeed(vehicle.speed(), gap);
+                int speed = updateSpeed(vehicle.speed(), gap);
                 if (lane == Lane.INNER && speed >= vehicle.remainingToExit()) {
                     vehicle = vehicle.withRemainingToExit(ringLength(lane));
                 }
@@ -155,9 +150,11 @@ public final class RoundaboutSimulation {
                     if (nextExits[destination][0] == null && !reservedExitArms[destination]) {
                         reservedExitArms[destination] = true;
                     } else {
-                        circulatingAtMinimumSpeed.add(vehicle.id());
-                        vehicle = vehicle.withRemainingToExit(ringLength(lane));
-                        speed = Math.min(config.maximumSpeed(), Math.min(1, gap));
+                        int exitDistance = vehicle.remainingToExit();
+                        int exitPosition = (position + exitDistance) % currentLane.length;
+                        Vehicle waitingVehicle = vehicle.afterRingMovement(exitDistance).withSpeed(0);
+                        putVehicle(nextLane, exitPosition, waitingVehicle);
+                        continue;
                     }
                 }
                 speed = Math.min(speed, vehicle.remainingToExit());
@@ -327,7 +324,6 @@ public final class RoundaboutSimulation {
                 if (exitLane[0] == null) {
                     exitLane[0] = vehicle.withSpeed(speedAfterTransfer(vehicle));
                     ringLane[position] = null;
-                    circulatingAtMinimumSpeed.remove(vehicle.id());
                 }
             }
         }
@@ -384,11 +380,7 @@ public final class RoundaboutSimulation {
 
     private int updateSpeed(int currentSpeed, int gap) {
         int speed = Math.min(currentSpeed + 1, config.maximumSpeed());
-        speed = Math.min(speed, gap);
-        if (speed > 0 && random.nextDouble() < config.brakeProbability()) {
-            speed--;
-        }
-        return speed;
+        return Math.min(speed, gap);
     }
 
     private int distanceToNextVehicle(Vehicle[] lane, int position, boolean circular) {
