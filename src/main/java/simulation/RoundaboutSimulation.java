@@ -8,8 +8,10 @@ import model.VehicleSnapshot;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 public final class RoundaboutSimulation {
     private static final int ARM_COUNT = 4;
@@ -22,9 +24,10 @@ public final class RoundaboutSimulation {
     private final SimulationConfig config;
     private final Random random;
     private final List<VehicleSnapshot> completedThisStep = new ArrayList<>();
-    private Vehicle[][][] approaches;
+    private final Set<Long> circulatingAtMinimumSpeed = new HashSet<>();
+    private Vehicle[][] approaches;
     private Vehicle[][] ring;
-    private Vehicle[][][] exits;
+    private Vehicle[][] exits;
     private long timeStep;
     private long nextVehicleId;
     private long totalSpawned;
@@ -36,19 +39,19 @@ public final class RoundaboutSimulation {
         }
         this.config = config;
         this.random = new Random(config.seed());
-        this.approaches = new Vehicle[ARM_COUNT][Lane.values().length][config.laneCellsTotal()];
+        this.approaches = new Vehicle[ARM_COUNT][config.laneCellsTotal()];
         this.ring = new Vehicle[Lane.values().length][];
         for (Lane lane : Lane.values()) {
             this.ring[lane.index()] = new Vehicle[ringLength(lane)];
         }
-        this.exits = new Vehicle[ARM_COUNT][Lane.values().length][config.laneCellsTotal()];
+        this.exits = new Vehicle[ARM_COUNT][config.laneCellsTotal()];
     }
 
     public void step() {
         completedThisStep.clear();
-        Vehicle[][] nextRing = advanceRing();
-        Vehicle[][][] nextApproaches = advanceApproaches(nextRing);
-        Vehicle[][][] nextExits = advanceExits();
+        Vehicle[][] nextExits = advanceExits();
+        Vehicle[][] nextRing = advanceRing(nextExits);
+        Vehicle[][] nextApproaches = advanceApproaches();
 
         transferVehiclesFromRing(nextRing, nextExits);
         transferVehiclesFromApproaches(nextApproaches, nextRing);
@@ -72,48 +75,14 @@ public final class RoundaboutSimulation {
         return totalCompleted;
     }
 
-    public int getActiveVehicleCount() {
-        int count = 0;
-        for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                count += countVehicles(approaches[arm][lane.index()]);
-                count += countVehicles(exits[arm][lane.index()]);
-            }
-        }
-        for (Lane lane : Lane.values()) {
-            count += countVehicles(ring[lane.index()]);
-        }
-        return count;
-    }
-
-    public double getAverageSpeed() {
-        long totalSpeed = 0;
-        int count = 0;
-        for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                totalSpeed += sumSpeeds(approaches[arm][lane.index()]);
-                count += countVehicles(approaches[arm][lane.index()]);
-                totalSpeed += sumSpeeds(exits[arm][lane.index()]);
-                count += countVehicles(exits[arm][lane.index()]);
-            }
-        }
-        for (Lane lane : Lane.values()) {
-            totalSpeed += sumSpeeds(ring[lane.index()]);
-            count += countVehicles(ring[lane.index()]);
-        }
-        return count == 0 ? 0 : (double) totalSpeed / count;
-    }
-
     public List<VehicleSnapshot> getVehicleSnapshots() {
-        List<VehicleSnapshot> snapshots = new ArrayList<>(getActiveVehicleCount() + completedThisStep.size());
+        List<VehicleSnapshot> snapshots = new ArrayList<>();
         for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                appendSnapshots(snapshots, approaches[arm][lane.index()], SegmentType.APPROACH, arm, lane);
-                appendSnapshots(snapshots, exits[arm][lane.index()], SegmentType.EXIT, arm, lane);
-            }
+            appendSnapshots(snapshots, approaches[arm], SegmentType.APPROACH, arm);
+            appendSnapshots(snapshots, exits[arm], SegmentType.EXIT, arm);
         }
         for (Lane lane : Lane.values()) {
-            appendSnapshots(snapshots, ring[lane.index()], SegmentType.RING, -1, lane);
+            appendSnapshots(snapshots, ring[lane.index()], SegmentType.RING, -1);
         }
         snapshots.addAll(completedThisStep);
         snapshots.sort(Comparator.comparingLong(VehicleSnapshot::vehicleId));
@@ -131,26 +100,24 @@ public final class RoundaboutSimulation {
     public String getState() {
         StringBuilder state = new StringBuilder();
         state.append(String.format(
-                "step=%d active=%d spawned=%d completed=%d meanSpeed=%.2f%n",
-                timeStep, getActiveVehicleCount(), totalSpawned, totalCompleted, getAverageSpeed()));
+                "step=%d spawned=%d completed=%d%n",
+                timeStep, totalSpawned, totalCompleted));
         for (Lane lane : Lane.values()) {
             state.append(lane.label()).append(": ").append(renderLane(ring[lane.index()])).append('\n');
         }
         for (int arm = 0; arm < ARM_COUNT; arm++) {
             state.append(ARM_NAMES[arm]).append(" approach ");
-            state.append("outer=").append(countVehicles(approaches[arm][Lane.OUTER.index()]));
-            state.append(" inner=").append(countVehicles(approaches[arm][Lane.INNER.index()]));
-            state.append(" | exit ");
-            state.append("outer=").append(countVehicles(exits[arm][Lane.OUTER.index()]));
-            state.append(" inner=").append(countVehicles(exits[arm][Lane.INNER.index()]));
+            state.append(countVehicles(approaches[arm]));
+            state.append(" | exit ").append(countVehicles(exits[arm]));
             state.append('\n');
         }
         return state.toString();
     }
 
-    private Vehicle[][] advanceRing() {
+    private Vehicle[][] advanceRing(Vehicle[][] nextExits) {
         Vehicle[][] currentRing = applyLaneChanges();
         Vehicle[][] next = new Vehicle[Lane.values().length][];
+        boolean[] reservedExitArms = new boolean[ARM_COUNT];
         for (Lane lane : Lane.values()) {
             next[lane.index()] = new Vehicle[ringLength(lane)];
             Vehicle[] currentLane = currentRing[lane.index()];
@@ -163,17 +130,35 @@ public final class RoundaboutSimulation {
 
                 if (vehicle.remainingToExit() == 0) {
                     if (lane == Lane.INNER) {
-                        vehicle = vehicle.withRemainingToExit(ringLength(lane)).withSpeed(0);
+                        vehicle = vehicle.withRemainingToExit(ringLength(lane));
                     } else {
-                        nextLane[position] = vehicle.withSpeed(0);
-                        continue;
+                        int destination = vehicle.destination();
+                        if (nextExits[destination][0] == null && !reservedExitArms[destination]) {
+                            reservedExitArms[destination] = true;
+                            nextLane[position] = vehicle;
+                            continue;
+                        }
+                        circulatingAtMinimumSpeed.add(vehicle.id());
+                        vehicle = vehicle.withRemainingToExit(ringLength(lane));
                     }
                 }
 
                 int gap = distanceToNextVehicle(currentLane, position, true);
-                int speed = updateSpeed(vehicle.speed(), gap);
+                int speed = circulatingAtMinimumSpeed.contains(vehicle.id())
+                        ? Math.min(config.maximumSpeed(), Math.min(1, gap))
+                        : updateSpeed(vehicle.speed(), gap);
                 if (lane == Lane.INNER && speed >= vehicle.remainingToExit()) {
                     vehicle = vehicle.withRemainingToExit(ringLength(lane));
+                }
+                if (lane == Lane.OUTER && speed >= vehicle.remainingToExit()) {
+                    int destination = vehicle.destination();
+                    if (nextExits[destination][0] == null && !reservedExitArms[destination]) {
+                        reservedExitArms[destination] = true;
+                    } else {
+                        circulatingAtMinimumSpeed.add(vehicle.id());
+                        vehicle = vehicle.withRemainingToExit(ringLength(lane));
+                        speed = Math.min(config.maximumSpeed(), Math.min(1, gap));
+                    }
                 }
                 speed = Math.min(speed, vehicle.remainingToExit());
                 int nextPosition = (position + speed) % currentLane.length;
@@ -271,22 +256,57 @@ public final class RoundaboutSimulation {
         return (exitPosition - position + ringLength(lane)) % ringLength(lane);
     }
 
-    private Vehicle[][][] advanceApproaches(Vehicle[][] nextRing) {
-        Vehicle[][][] next = new Vehicle[ARM_COUNT][Lane.values().length][config.laneCellsTotal()];
+    private Vehicle[][] advanceApproaches() {
+        Vehicle[][] next = new Vehicle[ARM_COUNT][config.laneCellsTotal()];
         for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                Vehicle[] currentLane = approaches[arm][lane.index()];
-                Vehicle[] nextLane = next[arm][lane.index()];
-                for (int position = 0; position < currentLane.length; position++) {
-                    Vehicle vehicle = currentLane[position];
-                    if (vehicle == null) {
-                        continue;
-                    }
+            Vehicle[] currentLane = approaches[arm];
+            Vehicle[] nextLane = next[arm];
+            for (int position = 0; position < currentLane.length; position++) {
+                Vehicle vehicle = currentLane[position];
+                if (vehicle == null) {
+                    continue;
+                }
 
-                    int gap = distanceToNextVehicle(currentLane, position, false);
-                    int speed = updateSpeed(vehicle.speed(), gap);
-                    speed = Math.min(speed, currentLane.length - 1 - position);
-                    int nextPosition = Math.min(position + speed, currentLane.length - 1);
+                int gap = distanceToNextVehicle(currentLane, position, false);
+                int speed = updateSpeed(vehicle.speed(), gap);
+                speed = Math.min(speed, currentLane.length - 1 - position);
+                int nextPosition = Math.min(position + speed, currentLane.length - 1);
+                putVehicle(nextLane, nextPosition, vehicle.afterRoadMovement(speed));
+            }
+        }
+        return next;
+    }
+
+    private Vehicle[][] advanceExits() {
+        Vehicle[][] next = new Vehicle[ARM_COUNT][config.laneCellsTotal()];
+        for (int arm = 0; arm < ARM_COUNT; arm++) {
+            Vehicle[] currentLane = exits[arm];
+            Vehicle[] nextLane = next[arm];
+            for (int position = 0; position < currentLane.length; position++) {
+                Vehicle vehicle = currentLane[position];
+                if (vehicle == null) {
+                    continue;
+                }
+
+                int gap = distanceToNextVehicle(currentLane, position, false);
+                int destinationPosition = currentLane.length - 1;
+                int speed = Math.min(updateSpeed(vehicle.speed(), gap), destinationPosition - position);
+                int nextPosition = position + speed;
+                if (nextPosition >= destinationPosition) {
+                    totalCompleted++;
+                    completedThisStep.add(new VehicleSnapshot(
+                            timeStep + 1,
+                            vehicle.id(),
+                            SegmentType.EXIT,
+                            arm,
+                            vehicle.lane(),
+                            destinationPosition,
+                            speed,
+                            vehicle.distanceTravelledCells() + speed,
+                            vehicle.origin(),
+                            vehicle.destination(),
+                            true));
+                } else {
                     putVehicle(nextLane, nextPosition, vehicle.afterRoadMovement(speed));
                 }
             }
@@ -294,45 +314,7 @@ public final class RoundaboutSimulation {
         return next;
     }
 
-    private Vehicle[][][] advanceExits() {
-        Vehicle[][][] next = new Vehicle[ARM_COUNT][Lane.values().length][config.laneCellsTotal()];
-        for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                Vehicle[] currentLane = exits[arm][lane.index()];
-                Vehicle[] nextLane = next[arm][lane.index()];
-                for (int position = 0; position < currentLane.length; position++) {
-                    Vehicle vehicle = currentLane[position];
-                    if (vehicle == null) {
-                        continue;
-                    }
-
-                    int gap = distanceToNextVehicle(currentLane, position, false);
-                    int speed = updateSpeed(vehicle.speed(), gap);
-                    int nextPosition = position + speed;
-                    if (nextPosition >= currentLane.length) {
-                        totalCompleted++;
-                        completedThisStep.add(new VehicleSnapshot(
-                                timeStep + 1,
-                                vehicle.id(),
-                                SegmentType.EXIT,
-                                arm,
-                                lane,
-                                currentLane.length,
-                                speed,
-                                vehicle.distanceTravelledCells() + speed,
-                                vehicle.origin(),
-                                vehicle.destination(),
-                                true));
-                    } else {
-                        putVehicle(nextLane, nextPosition, vehicle.afterRoadMovement(speed));
-                    }
-                }
-            }
-        }
-        return next;
-    }
-
-    private void transferVehiclesFromRing(Vehicle[][] nextRing, Vehicle[][][] nextExits) {
+    private void transferVehiclesFromRing(Vehicle[][] nextRing, Vehicle[][] nextExits) {
         for (Lane lane : Lane.values()) {
             Vehicle[] ringLane = nextRing[lane.index()];
             for (int position = 0; position < ringLane.length; position++) {
@@ -341,29 +323,37 @@ public final class RoundaboutSimulation {
                     continue;
                 }
 
-                Vehicle[] exitLane = nextExits[vehicle.destination()][lane.index()];
+                Vehicle[] exitLane = nextExits[vehicle.destination()];
                 if (exitLane[0] == null) {
-                    exitLane[0] = vehicle.withSpeed(0);
+                    exitLane[0] = vehicle.withSpeed(speedAfterTransfer(vehicle));
                     ringLane[position] = null;
+                    circulatingAtMinimumSpeed.remove(vehicle.id());
                 }
             }
         }
     }
 
-    private void transferVehiclesFromApproaches(Vehicle[][][] nextApproaches, Vehicle[][] nextRing) {
+    private void transferVehiclesFromApproaches(Vehicle[][] nextApproaches, Vehicle[][] nextRing) {
         for (int arm = 0; arm < ARM_COUNT; arm++) {
-            for (Lane lane : Lane.values()) {
-                int entryPosition = armPosition(arm, lane);
-                Vehicle[] approachLane = nextApproaches[arm][lane.index()];
-                int approachEnd = approachLane.length - 1;
-                Vehicle vehicle = approachLane[approachEnd];
-                Vehicle[] ringLane = nextRing[lane.index()];
-                if (vehicle != null && ringLane[entryPosition] == null) {
-                    ringLane[entryPosition] = vehicle.withSpeed(0);
-                    approachLane[approachEnd] = null;
-                }
+            Vehicle[] approachLane = nextApproaches[arm];
+            int approachEnd = approachLane.length - 1;
+            Vehicle vehicle = approachLane[approachEnd];
+            if (vehicle == null) {
+                continue;
+            }
+
+            Lane lane = vehicle.lane();
+            int entryPosition = armPosition(arm, lane);
+            Vehicle[] ringLane = nextRing[lane.index()];
+            if (ringLane[entryPosition] == null) {
+                ringLane[entryPosition] = vehicle.withSpeed(speedAfterTransfer(vehicle));
+                approachLane[approachEnd] = null;
             }
         }
+    }
+
+    private int speedAfterTransfer(Vehicle vehicle) {
+        return Math.min(config.maximumSpeed(), Math.max(1, vehicle.speed()));
     }
 
     private void spawnVehicles() {
@@ -378,7 +368,7 @@ public final class RoundaboutSimulation {
                 exitsToDestination = ARM_COUNT;
             }
             Lane lane = exitsToDestination == 1 ? Lane.OUTER : Lane.INNER;
-            if (approaches[arm][lane.index()][0] != null) {
+            if (approaches[arm][0] != null) {
                 continue;
             }
 
@@ -386,7 +376,7 @@ public final class RoundaboutSimulation {
             if (distanceToExit == 0) {
                 distanceToExit = ringLength(lane);
             }
-            approaches[arm][lane.index()][0] =
+            approaches[arm][0] =
                     new Vehicle(nextVehicleId++, arm, destination, lane, 0, distanceToExit, 0);
             totalSpawned++;
         }
@@ -436,8 +426,7 @@ public final class RoundaboutSimulation {
             List<VehicleSnapshot> snapshots,
             Vehicle[] laneState,
             SegmentType segment,
-            int arm,
-            Lane lane) {
+            int arm) {
         for (int position = 0; position < laneState.length; position++) {
             Vehicle vehicle = laneState[position];
             if (vehicle != null) {
@@ -446,7 +435,7 @@ public final class RoundaboutSimulation {
                         vehicle.id(),
                         segment,
                         arm,
-                        lane,
+                        vehicle.lane(),
                         position,
                         vehicle.speed(),
                         vehicle.distanceTravelledCells(),
@@ -474,13 +463,4 @@ public final class RoundaboutSimulation {
         return count;
     }
 
-    private static long sumSpeeds(Vehicle[] lane) {
-        long total = 0;
-        for (Vehicle vehicle : lane) {
-            if (vehicle != null) {
-                total += vehicle.speed();
-            }
-        }
-        return total;
-    }
 }
