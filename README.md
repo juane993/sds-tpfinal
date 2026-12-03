@@ -148,9 +148,16 @@ next lap. There is no inner-lane change request for an outer-lane vehicle.
 - **Several vehicles target the same exit in one step:** Only one may reserve the
   exit entry cell; other outer-lane vehicles wait at their destination positions.
 
-These are handled by runtime occupancy and gap checks. The repository currently
-has no automated test suite, so these congestion cases are not covered by
-dedicated regression tests.
+These cases are covered by automated regression tests. Run them from the project
+root with:
+
+```powershell
+mvn test
+```
+
+The tests check deterministic vehicle flow, position and speed invariants,
+vehicle accounting, exit completion, and the behavior of outer- and inner-lane
+vehicles when a destination exit is occupied.
 
 ## CSV and animation
 
