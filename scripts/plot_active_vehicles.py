@@ -13,11 +13,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 
+from sweep_plot_support import create_sweep_subplots, is_sweep_csv, load_sweep_vehicle_data
+
 
 REQUIRED_COLUMNS = {"step", "vehicleId", "completed"}
 
 
 def load_active_vehicle_counts(csv_path):
+    if is_sweep_csv(csv_path):
+        return load_sweep_vehicle_data(csv_path)
+
     active_by_step = Counter()
     maximum_step = -1
 
@@ -55,6 +60,10 @@ def load_active_vehicle_counts(csv_path):
 
 
 def plot_active_vehicles(active_counts, output_path):
+    if isinstance(active_counts, dict):
+        plot_sweep_active_vehicles(active_counts, output_path)
+        return
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     steps = range(len(active_counts))
 
@@ -71,19 +80,48 @@ def plot_active_vehicles(active_counts, output_path):
     plt.close(figure)
 
 
+def plot_sweep_active_vehicles(sweep_data, output_path):
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure, axes = create_sweep_subplots(sweep_data, "Active vehicles over time")
+    maximum_speeds = sweep_data["maximum_speeds"]
+    anticipations = sweep_data["anticipations"]
+
+    for row_index, speed in enumerate(maximum_speeds):
+        for column_index, anticipation in enumerate(anticipations):
+            run = sweep_data["runs"][(speed, anticipation)]
+            steps = range(run["steps"] + 1)
+            counts = [run["active_by_step"][step] for step in steps]
+            axes[row_index, column_index].scatter(steps, counts, color="#1f77b4", s=8)
+            axes[row_index, column_index].xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            axes[row_index, column_index].yaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            if row_index == len(maximum_speeds) - 1:
+                axes[row_index, column_index].set_xlabel("Step")
+            if column_index == 0:
+                axes[row_index, column_index].set_ylabel("Active vehicles")
+
+    figure.savefig(output_path, dpi=160)
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, help="Vehicle trajectory CSV produced by the simulator.")
-    parser.add_argument("--output", type=Path, default=Path("output", "active-vehicles-by-step.png"))
+    parser.add_argument("csv", type=Path, help="Vehicle trajectory or sweep CSV produced by the simulator.")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
     try:
         active_counts = load_active_vehicle_counts(args.csv)
-        plot_active_vehicles(active_counts, args.output)
+        default_output = (
+            Path("output", "sweep-active-vehicles-by-step.png")
+            if isinstance(active_counts, dict)
+            else Path("output", "active-vehicles-by-step.png")
+        )
+        output_path = args.output or default_output
+        plot_active_vehicles(active_counts, output_path)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    print(f"Active-vehicle graph saved to {args.output.resolve()}")
+    print(f"Active-vehicle graph saved to {output_path.resolve()}")
 
 
 if __name__ == "__main__":

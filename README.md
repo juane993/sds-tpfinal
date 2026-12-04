@@ -87,6 +87,22 @@ These scripts save `output\active-vehicles-by-step.png`,
 count only snapshots marked `completed=true`; the distance chart uses the
 vehicle's final `distanceTravelledCells` value.
 
+The active-vehicle and exit-statistics scripts also accept the sweep CSV. They
+keep each parameter combination separate and place one run per panel; they do
+not combine counts across runs:
+
+```powershell
+python scripts\plot_active_vehicles.py output\simulation-experiments-vmax-anticipation-200.csv
+python scripts\plot_exit_statistics.py output\simulation-experiments-vmax-anticipation-200.csv
+```
+
+The sweep plots use the same measures as the single-run plots: active vehicles
+over time, completed vehicles by timestep, and distances of completed
+vehicles. They save `output\sweep-active-vehicles-by-step.png`,
+`output\sweep-completed-vehicles-by-step.png`, and
+`output\sweep-exited-vehicle-distances.png` by default. The `--output`,
+`--timeline-output`, and `--distance-output` options can select other paths.
+
 ## Parameters and validation
 
 The ring is split using `outerRadiusRatio`: the outer lane receives the rounded

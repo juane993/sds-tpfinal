@@ -13,11 +13,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 
+from sweep_plot_support import create_sweep_subplots, is_sweep_csv, load_sweep_vehicle_data
+
 
 REQUIRED_COLUMNS = {"step", "vehicleId", "segment", "distanceTravelledCells", "completed"}
 
 
 def load_completed_vehicle_data(csv_path):
+    if is_sweep_csv(csv_path):
+        return load_sweep_vehicle_data(csv_path)
+
     completed_by_step = Counter()
     completed_distances = []
     completed_vehicle_ids = set()
@@ -99,30 +104,86 @@ def plot_exit_distances(distances, output_path):
     plt.close(figure)
 
 
+def plot_sweep_exit_statistics(sweep_data, timeline_output, distance_output):
+    maximum_speeds = sweep_data["maximum_speeds"]
+    anticipations = sweep_data["anticipations"]
+
+    timeline_output.parent.mkdir(parents=True, exist_ok=True)
+    figure, axes = create_sweep_subplots(sweep_data, "Vehicles reaching their destination by timestep")
+    for row_index, speed in enumerate(maximum_speeds):
+        for column_index, anticipation in enumerate(anticipations):
+            run = sweep_data["runs"][(speed, anticipation)]
+            steps = range(run["steps"] + 1)
+            counts = [run["completed_by_step"][step] for step in steps]
+            axes[row_index, column_index].bar(steps, counts, color="#2ca02c", width=0.85)
+            axes[row_index, column_index].xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            axes[row_index, column_index].yaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            axes[row_index, column_index].grid(axis="y", alpha=0.3)
+            if row_index == len(maximum_speeds) - 1:
+                axes[row_index, column_index].set_xlabel("Step")
+            if column_index == 0:
+                axes[row_index, column_index].set_ylabel("Vehicles completed")
+    figure.savefig(timeline_output, dpi=160)
+    plt.close(figure)
+
+    distance_output.parent.mkdir(parents=True, exist_ok=True)
+    figure, axes = create_sweep_subplots(sweep_data, "Travel distance of completed vehicles")
+    for row_index, speed in enumerate(maximum_speeds):
+        for column_index, anticipation in enumerate(anticipations):
+            run = sweep_data["runs"][(speed, anticipation)]
+            distance_counts = Counter(run["completed_distances"])
+            cells = sorted(distance_counts)
+            counts = [distance_counts[cell] for cell in cells]
+            axes[row_index, column_index].bar(cells, counts, color="#ff7f0e", width=0.85)
+            axes[row_index, column_index].xaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            axes[row_index, column_index].yaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
+            axes[row_index, column_index].grid(axis="y", alpha=0.3)
+            if not counts:
+                axes[row_index, column_index].text(
+                    0.5,
+                    0.5,
+                    "No vehicles completed",
+                    ha="center",
+                    va="center",
+                    transform=axes[row_index, column_index].transAxes,
+                )
+            if row_index == len(maximum_speeds) - 1:
+                axes[row_index, column_index].set_xlabel("Distance (cells)")
+            if column_index == 0:
+                axes[row_index, column_index].set_ylabel("Vehicles exited")
+    figure.savefig(distance_output, dpi=160)
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, help="Vehicle trajectory CSV produced by the simulator.")
+    parser.add_argument("csv", type=Path, help="Vehicle trajectory or sweep CSV produced by the simulator.")
     parser.add_argument(
         "--timeline-output",
         type=Path,
-        default=Path("output", "completed-vehicles-by-step.png"),
     )
     parser.add_argument(
         "--distance-output",
         type=Path,
-        default=Path("output", "exited-vehicle-distances.png"),
     )
     args = parser.parse_args()
 
     try:
-        completed_by_step, distances = load_completed_vehicle_data(args.csv)
-        plot_completed_vehicles(completed_by_step, args.timeline_output)
-        plot_exit_distances(distances, args.distance_output)
+        data = load_completed_vehicle_data(args.csv)
+        if isinstance(data, dict):
+            timeline_output = args.timeline_output or Path("output", "sweep-completed-vehicles-by-step.png")
+            distance_output = args.distance_output or Path("output", "sweep-exited-vehicle-distances.png")
+            plot_sweep_exit_statistics(data, timeline_output, distance_output)
+        else:
+            timeline_output = args.timeline_output or Path("output", "completed-vehicles-by-step.png")
+            distance_output = args.distance_output or Path("output", "exited-vehicle-distances.png")
+            plot_completed_vehicles(data[0], timeline_output)
+            plot_exit_distances(data[1], distance_output)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    print(f"Completed-vehicle timeline saved to {args.timeline_output.resolve()}")
-    print(f"Exit-distance histogram saved to {args.distance_output.resolve()}")
+    print(f"Completed-vehicle timeline saved to {timeline_output.resolve()}")
+    print(f"Exit-distance histogram saved to {distance_output.resolve()}")
 
 
 if __name__ == "__main__":
