@@ -131,9 +131,11 @@ At the end of each simulation step, the simulator considers each arm separately:
 3. If the arm's spawn cell (approach position 0) is occupied, the attempt is
    discarded. It is not queued for a later step, and `totalSpawned` is not
    incremented.
-4. Otherwise, a vehicle is created at position 0 with speed 0. A trip to the next
-   arm is assigned to the outer ring lane; trips to a farther arm, including a
-   full loop back to the origin, are assigned to the inner lane.
+4. Otherwise, a vehicle is created at position 0 with speed 0. The destination is
+   uniformly random over all four arms, including the origin arm (a full loop).
+   No ring lane is assigned at spawn: the lane is chosen when the vehicle enters
+   the ring (see "Ring lane choice"). The CSV `lane` of a vehicle that is still on
+   an approach is a placeholder (`outer`) and carries no meaning.
 
 Each approach has `laneCellsTotal` cells, so it can hold a finite queue. A full
 spawn cell prevents further spawning on that arm, while other arms continue to
@@ -151,7 +153,7 @@ Each call to `step()` performs these operations in order:
    vehicle can claim it during the step.
 3. Advance vehicles on the approaches.
 4. Transfer eligible ring vehicles to their destination exit roads, then transfer
-   approach vehicles into their assigned ring lanes if the entry cell is free.
+   approach vehicles into the ring lane they choose if its entry cell is free.
 5. Commit the new lane states, attempt spawns, and increment the timestep.
 
 Vehicles spawned at the end of a step begin moving on the following step.
@@ -172,24 +174,35 @@ When a vehicle transfers between segments, its current speed is retained, with a
 minimum of 1 when `maximumSpeed` allows movement. A configured `maximumSpeed` of
 0 is accepted and means vehicles cannot move.
 
-## Ring lane changes
+## Ring lane choice
 
-Vehicles do not switch from the outer lane to the inner lane. Vehicles assigned
-to the inner lane may request a change to the outer lane on each step once their
-`remainingToExit` is at most `laneChangeThresholdCells`. This gives them a chance
-to be in the outer lane before their destination.
+A vehicle only asks two questions, on entry and then on every step it is on the ring:
 
-Lane-change proposals are rejected if multiple vehicles target the same outer
-cell. The simulator also projects the unambiguous proposals onto the outer lane
-and checks that:
+1. **Am I near my exit?** (`remainingToExit <= laneChangeThresholdCells`, i.e. `n_ant`).
+   If so it wants the outer (right) lane: it enters the ring in the outer lane, or
+   moves to it from the inner lane, and never leaves it.
+2. **Otherwise, am I faster in the other lane?** The achievable speed in a lane is
+   `min(speed + 1, maximumSpeed, free cells ahead)`. A vehicle changes lane (in either
+   direction) if the other lane is strictly faster. On a tie with positive speed it
+   prefers the inner lane, which has the shorter path. It does not move to the inner
+   lane if it would immediately be "near its exit" there.
 
-- The gap ahead is at least `min(maximumSpeed, vehicleSpeed + 1)`.
-- The gap behind is at least the following vehicle's current speed.
+Entry uses the same rules: outer if the exit is within `n_ant` cells, otherwise the
+faster free entry cell (ties: inner). If the chosen entry cell is occupied the
+vehicle takes the other lane when that is allowed, otherwise it waits.
 
-If either check fails, the vehicle stays in the inner lane and may try again on a
-later step while it is within the threshold. If it reaches its destination while
-still in the inner lane, it continues around the ring and can try again on the
-next lap. There is no inner-lane change request for an outer-lane vehicle.
+Lane changes map a position to the same angle in the other lane. A change is
+rejected if several vehicles target the same cell, if the front gap is smaller than
+`min(maximumSpeed, vehicleSpeed + 1)`, or if the gap behind is smaller than the
+follower's current speed.
+
+### Anticipation (`V_min_ant`)
+
+An inner-lane vehicle that is near its exit slows down to `V_min_ant`
+(`minimumAnticipationSpeed`, default 1 cell/step) so that it does not skip over its
+window and can merge into the outer lane. It never slows to a full stop: a positive
+speed is capped at `V_min_ant`, not at 0. If it still reaches its destination in
+the inner lane it keeps circulating and tries again on the next lap.
 
 ## Congestion and blocked entries/exits
 
@@ -199,9 +212,9 @@ next lap. There is no inner-lane change request for an outer-lane vehicle.
 - **Spawn cell is occupied:** That arm's spawn attempt is skipped for that step;
   no additional vehicle is put on top of the queue.
 - **Desired outer lane cell is occupied or unsafe:** The vehicle stays in the
-  inner lane and retries lane changes while it remains within the exit threshold.
-  If it misses the exit, it continues around the inner lane at regular traffic
-  speed and gets another opportunity on the next lap.
+  inner lane at (at most) `V_min_ant` and retries lane changes while it remains
+  within the exit threshold. If it misses the exit, it continues around the inner
+  lane and gets another opportunity on the next lap.
 - **Destination exit entry is occupied:** An outer-lane vehicle waits at its
   destination position on the ring with speed 0 until the exit entry cell is
   available. Inner-lane vehicles do not wait at their destination; they continue

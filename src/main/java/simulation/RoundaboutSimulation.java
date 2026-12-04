@@ -16,7 +16,8 @@ public final class RoundaboutSimulation {
     private static final String[] ARM_NAMES = {"N", "E", "S", "W"};
     private static final char[] DESTINATION_MARKERS = {'N', 'E', 'S', 'W'};
 
-    private record LaneChangeProposal(Vehicle vehicle, int innerPosition, int outerPosition, int remainingToExit) {
+    private record LaneChangeProposal(
+            Vehicle vehicle, Lane source, int sourcePosition, Lane target, int targetPosition, int remainingToExit) {
     }
 
     private final SimulationConfig config;
@@ -142,6 +143,11 @@ public final class RoundaboutSimulation {
 
                 int gap = distanceToNextVehicle(currentLane, position, true);
                 int speed = updateSpeed(vehicle.speed(), gap);
+                if (lane == Lane.INNER && isNearExit(vehicle)) {
+                    // Anticipation: slow down towards V_min_ant to be able to move to the outer lane,
+                    // but never below it (a positive speed is never reduced to a full stop).
+                    speed = Math.min(speed, config.minimumAnticipationSpeed());
+                }
                 if (lane == Lane.INNER && speed >= vehicle.remainingToExit()) {
                     vehicle = vehicle.withRemainingToExit(ringLength(lane));
                 }
@@ -165,55 +171,105 @@ public final class RoundaboutSimulation {
         return next;
     }
 
+    private boolean isNearExit(Vehicle vehicle) {
+        return vehicle.remainingToExit() <= config.laneChangeThresholdCells();
+    }
+
+    /**
+     * Speed a vehicle could reach next step if it were at {@code position} of {@code laneCells}.
+     * Used to answer "am I faster in the inner or the outer lane?".
+     */
+    private int achievableSpeed(Vehicle[] laneCells, int position, int currentSpeed) {
+        int gap = distanceToNextVehicle(laneCells, position, true);
+        return Math.min(Math.min(currentSpeed + 1, config.maximumSpeed()), gap);
+    }
+
+    private int mapPosition(int position, Lane from, Lane to) {
+        int fromLength = ringLength(from);
+        int toLength = ringLength(to);
+        return (int) Math.round((double) position * toLength / fromLength) % toLength;
+    }
+
+    /**
+     * Lane choice has two questions only:
+     * <ol>
+     *   <li>Am I near my exit (remaining cells &lt;= n_ant)? Then I want the outer lane and never leave it.</li>
+     *   <li>Otherwise, am I faster in the other lane? Then I move there (ties favour the inner lane,
+     *       whose path is shorter, as long as the speed is positive).</li>
+     * </ol>
+     */
     private Vehicle[][] applyLaneChanges() {
-        Vehicle[] innerLane = ring[Lane.INNER.index()];
-        Vehicle[] currentOuterLane = ring[Lane.OUTER.index()];
-        int[] proposalCounts = new int[currentOuterLane.length];
+        Vehicle[][] current = ring;
+        int[][] proposalCounts = new int[Lane.values().length][];
+        for (Lane lane : Lane.values()) {
+            proposalCounts[lane.index()] = new int[ringLength(lane)];
+        }
         List<LaneChangeProposal> proposals = new ArrayList<>();
 
-        for (int position = 0; position < innerLane.length; position++) {
-            Vehicle vehicle = innerLane[position];
-            if (vehicle == null
-                    || vehicle.remainingToExit() > config.laneChangeThresholdCells()) {
-                continue;
-            }
+        for (Lane source : Lane.values()) {
+            Lane target = source == Lane.INNER ? Lane.OUTER : Lane.INNER;
+            Vehicle[] sourceCells = current[source.index()];
+            Vehicle[] targetCells = current[target.index()];
+            for (int position = 0; position < sourceCells.length; position++) {
+                Vehicle vehicle = sourceCells[position];
+                if (vehicle == null) {
+                    continue;
+                }
+                int targetPosition = mapPosition(position, source, target);
+                if (targetCells[targetPosition] != null) {
+                    continue;
+                }
+                int targetRemaining = distanceToExit(targetPosition, vehicle.destination(), target);
+                boolean nearExit = isNearExit(vehicle);
 
-            int outerPosition = (int) Math.round(
-                    (double) position * currentOuterLane.length / innerLane.length) % currentOuterLane.length;
-            if (currentOuterLane[outerPosition] != null) {
-                continue;
+                boolean wantsChange;
+                if (nearExit) {
+                    wantsChange = source == Lane.INNER;
+                } else if (target == Lane.INNER && targetRemaining <= config.laneChangeThresholdCells()) {
+                    wantsChange = false; // would be "near exit" in the inner lane and bounce straight back
+                } else {
+                    int here = achievableSpeed(sourceCells, position, vehicle.speed());
+                    int there = achievableSpeed(targetCells, targetPosition, vehicle.speed());
+                    wantsChange = there > here || (there == here && there > 0 && target == Lane.INNER);
+                }
+                if (!wantsChange) {
+                    continue;
+                }
+                if (target == Lane.OUTER && targetRemaining == 0 && !nearExit) {
+                    continue;
+                }
+                proposals.add(new LaneChangeProposal(vehicle, source, position, target, targetPosition, targetRemaining));
+                proposalCounts[target.index()][targetPosition]++;
             }
-
-            int remainingToExit = distanceToExit(outerPosition, vehicle.destination(), Lane.OUTER);
-            proposals.add(new LaneChangeProposal(vehicle, position, outerPosition, remainingToExit));
-            proposalCounts[outerPosition]++;
         }
 
-        Vehicle[] projectedOuterLane = currentOuterLane.clone();
-        for (LaneChangeProposal proposal : proposals) {
-            if (proposalCounts[proposal.outerPosition()] == 1) {
-                projectedOuterLane[proposal.outerPosition()] = proposal.vehicle();
-            }
+        Vehicle[][] projected = new Vehicle[Lane.values().length][];
+        for (Lane lane : Lane.values()) {
+            projected[lane.index()] = current[lane.index()].clone();
         }
-
-        List<LaneChangeProposal> acceptedChanges = new ArrayList<>();
         for (LaneChangeProposal proposal : proposals) {
-            if (proposalCounts[proposal.outerPosition()] == 1
-                    && hasSafeGap(projectedOuterLane, proposal.outerPosition(), proposal.vehicle())) {
-                acceptedChanges.add(proposal);
+            if (proposalCounts[proposal.target().index()][proposal.targetPosition()] == 1) {
+                projected[proposal.target().index()][proposal.targetPosition()] = proposal.vehicle();
             }
         }
 
         Vehicle[][] updatedRing = new Vehicle[Lane.values().length][];
         for (Lane lane : Lane.values()) {
-            updatedRing[lane.index()] = ring[lane.index()].clone();
+            updatedRing[lane.index()] = current[lane.index()].clone();
         }
-
-        Vehicle[] outerLane = updatedRing[Lane.OUTER.index()];
-        for (LaneChangeProposal proposal : acceptedChanges) {
-            updatedRing[Lane.INNER.index()][proposal.innerPosition()] = null;
-            outerLane[proposal.outerPosition()] =
-                    proposal.vehicle().inLane(Lane.OUTER, proposal.remainingToExit());
+        List<LaneChangeProposal> accepted = new ArrayList<>();
+        for (LaneChangeProposal proposal : proposals) {
+            if (proposalCounts[proposal.target().index()][proposal.targetPosition()] == 1
+                    && hasSafeGap(projected[proposal.target().index()], proposal.targetPosition(), proposal.vehicle())) {
+                accepted.add(proposal);
+            }
+        }
+        for (LaneChangeProposal proposal : accepted) {
+            updatedRing[proposal.source().index()][proposal.sourcePosition()] = null;
+        }
+        for (LaneChangeProposal proposal : accepted) {
+            updatedRing[proposal.target().index()][proposal.targetPosition()] =
+                    proposal.vehicle().inLane(proposal.target(), proposal.remainingToExit());
         }
         return updatedRing;
     }
@@ -338,18 +394,47 @@ public final class RoundaboutSimulation {
                 continue;
             }
 
-            Lane lane = vehicle.lane();
-            int entryPosition = armPosition(arm, lane);
-            Vehicle[] ringLane = nextRing[lane.index()];
-            if (ringLane[entryPosition] == null) {
-                ringLane[entryPosition] = vehicle.withSpeed(speedAfterTransfer(vehicle));
-                approachLane[approachEnd] = null;
+            Lane lane = chooseEntryLane(arm, vehicle, nextRing);
+            if (lane == null) {
+                continue;
             }
+            int entryPosition = armPosition(arm, lane);
+            int remaining = distanceToExit(entryPosition, vehicle.destination(), lane);
+            if (remaining == 0) {
+                remaining = ringLength(lane);
+            }
+            nextRing[lane.index()][entryPosition] =
+                    vehicle.withSpeed(speedAfterTransfer(vehicle)).inLane(lane, remaining);
+            approachLane[approachEnd] = null;
         }
     }
 
+    /** Entry lane: outer if the exit is within n_ant cells, otherwise the faster free lane (ties: inner). */
+    private Lane chooseEntryLane(int arm, Vehicle vehicle, Vehicle[][] nextRing) {
+        boolean outerFree = nextRing[Lane.OUTER.index()][armPosition(arm, Lane.OUTER)] == null;
+        boolean innerFree = nextRing[Lane.INNER.index()][armPosition(arm, Lane.INNER)] == null;
+
+        int outerRemaining = distanceToExit(armPosition(arm, Lane.OUTER), vehicle.destination(), Lane.OUTER);
+        if (outerRemaining == 0) {
+            outerRemaining = ringLength(Lane.OUTER);
+        }
+        if (outerRemaining <= config.laneChangeThresholdCells()) {
+            return outerFree ? Lane.OUTER : null;
+        }
+        if (!outerFree) {
+            return innerFree ? Lane.INNER : null;
+        }
+        if (!innerFree) {
+            return Lane.OUTER;
+        }
+        int entrySpeed = speedAfterTransfer(vehicle);
+        int innerSpeed = achievableSpeed(nextRing[Lane.INNER.index()], armPosition(arm, Lane.INNER), entrySpeed);
+        int outerSpeed = achievableSpeed(nextRing[Lane.OUTER.index()], armPosition(arm, Lane.OUTER), entrySpeed);
+        return outerSpeed > innerSpeed ? Lane.OUTER : Lane.INNER;
+    }
+
     private int speedAfterTransfer(Vehicle vehicle) {
-        return Math.min(config.maximumSpeed(), Math.max(1, vehicle.speed()));
+        return Math.clamp(vehicle.speed(), 1, config.maximumSpeed());
     }
 
     private void spawnVehicles() {
@@ -359,21 +444,13 @@ public final class RoundaboutSimulation {
             }
 
             int destination = random.nextInt(ARM_COUNT);
-            int exitsToDestination = (destination - arm + ARM_COUNT) % ARM_COUNT;
-            if (exitsToDestination == 0) {
-                exitsToDestination = ARM_COUNT;
-            }
-            Lane lane = exitsToDestination == 1 ? Lane.OUTER : Lane.INNER;
             if (approaches[arm][0] != null) {
                 continue;
             }
 
-            int distanceToExit = distanceToExit(armPosition(arm, lane), destination, lane);
-            if (distanceToExit == 0) {
-                distanceToExit = ringLength(lane);
-            }
+            // The ring lane is chosen when the vehicle enters the ring, not at spawn.
             approaches[arm][0] =
-                    new Vehicle(nextVehicleId++, arm, destination, lane, 0, distanceToExit, 0);
+                    new Vehicle(nextVehicleId++, arm, destination, Lane.OUTER, 0, 0, 0);
             totalSpawned++;
         }
     }

@@ -2,7 +2,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 
 import config.SimulationConfig;
-import model.Lane;
 import output.CsvResultsWriter;
 import simulation.RoundaboutSimulation;
 import simulation.SimulationExperimentRunner;
@@ -10,11 +9,11 @@ import simulation.SimulationExperimentRunner;
 public class Main {
     private static final SimulationConfig DEFAULT_CONFIG =
             new SimulationConfig(8, 100, 1.2, 3, 12, 0.25, 42);
-    private static final int DEFAULT_STEPS = 40;
+    private static final int DEFAULT_STEPS = 4000;
     private static final Path DEFAULT_CSV_PATH = Path.of("output", "simulation-results.csv");
     private static final Path DEFAULT_EXPERIMENT_CSV_PATH = Path.of("output", "simulation-experiments.csv");
 
-    public static void main(String[] args) throws IOException {
+    static void main(String[] args) throws IOException {
         if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
             printUsage();
             return;

@@ -79,8 +79,9 @@ class RoundaboutSimulationTest {
         assertEquals(0, outerWaiter.position());
         assertEquals(0, outerWaiter.velocity());
         assertEquals(SegmentType.RING, innerCirculator.segment());
-        assertEquals(1, innerCirculator.position());
-        assertTrue(innerCirculator.velocity() > 0);
+        // Near its exit the inner vehicle anticipates: it slows to V_min_ant (1) but does not stop.
+        assertEquals(0, innerCirculator.position());
+        assertEquals(1, innerCirculator.velocity());
 
         simulation.step();
 
@@ -88,6 +89,66 @@ class RoundaboutSimulationTest {
         assertEquals(SegmentType.EXIT, transferredVehicle.segment());
         assertEquals(0, transferredVehicle.position());
         assertTrue(transferredVehicle.velocity() > 0);
+    }
+
+    @Test
+    void innerVehicleNearExitSlowsToMinimumAnticipationSpeedButDoesNotStop() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 10, 0.0, 42);
+        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+        Vehicle[][] ring = vehicleArray(simulation, "ring");
+        // Outer cell at the mapped position is occupied, so the lane change is impossible this step.
+        ring[Lane.OUTER.index()][0] = new Vehicle(9, 0, 2, Lane.OUTER, 0, 27, 0);
+        ring[Lane.INNER.index()][0] = new Vehicle(1, 0, 1, Lane.INNER, 3, 8, 0);
+
+        simulation.step();
+
+        VehicleSnapshot snapshot = snapshotFor(simulation, 1);
+        assertEquals(Lane.INNER, snapshot.lane());
+        assertEquals(1, snapshot.velocity());
+        assertEquals(1, snapshot.position());
+    }
+
+    @Test
+    void innerVehicleNearExitMovesToOuterLaneWhenPossible() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 10, 0.0, 42);
+        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+        Vehicle[][] ring = vehicleArray(simulation, "ring");
+        ring[Lane.INNER.index()][0] = new Vehicle(1, 0, 1, Lane.INNER, 2, 8, 0);
+
+        simulation.step();
+
+        assertEquals(Lane.OUTER, snapshotFor(simulation, 1).lane());
+    }
+
+    @Test
+    void vehicleFarFromExitMovesToTheFasterLane() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 5, 0.0, 42);
+        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+        Vehicle[][] ring = vehicleArray(simulation, "ring");
+        // Vehicle 1 is stuck right behind vehicle 2 in the inner lane; the outer lane is free.
+        ring[Lane.INNER.index()][10] = new Vehicle(1, 0, 3, Lane.INNER, 0, 33, 0);
+        ring[Lane.INNER.index()][11] = new Vehicle(2, 0, 3, Lane.INNER, 0, 22, 0);
+
+        simulation.step();
+
+        assertEquals(Lane.OUTER, snapshotFor(simulation, 1).lane());
+    }
+
+    @Test
+    void enteringVehicleTakesOuterLaneNearItsExitAndInnerLaneOtherwise() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(4, 100, 1.2, 3, 20, 0.0, 42);
+        for (int destination : new int[] {1, 2}) {
+            RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+            Vehicle[][] approaches = vehicleArray(simulation, "approaches");
+            approaches[0][config.laneCellsTotal() - 1] = new Vehicle(1, 0, destination, Lane.OUTER, 1, 0, 0);
+
+            simulation.step();
+
+            VehicleSnapshot snapshot = snapshotFor(simulation, 1);
+            assertEquals(SegmentType.RING, snapshot.segment());
+            // Destination 1 is about 13 outer cells away (<= n_ant); destination 2 is about 27 away.
+            assertEquals(destination == 1 ? Lane.OUTER : Lane.INNER, snapshot.lane());
+        }
     }
 
     private static Vehicle[][] vehicleArray(RoundaboutSimulation simulation, String fieldName)

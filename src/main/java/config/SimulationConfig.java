@@ -7,7 +7,23 @@ public record SimulationConfig(
         int maximumSpeed,
         int laneChangeThresholdCells,
         double spawnProbability,
-        long seed) {
+        long seed,
+        int minimumAnticipationSpeed) {
+
+    /** Default V_min_ant: while anticipating an exit, a car slows down to 1 cell/step but never stops. */
+    public static final int DEFAULT_MINIMUM_ANTICIPATION_SPEED = 1;
+
+    public SimulationConfig(
+            int laneCellsTotal,
+            int ringCellsTotal,
+            double outerRadiusRatio,
+            int maximumSpeed,
+            int laneChangeThresholdCells,
+            double spawnProbability,
+            long seed) {
+        this(laneCellsTotal, ringCellsTotal, outerRadiusRatio, maximumSpeed, laneChangeThresholdCells,
+                spawnProbability, seed, DEFAULT_MINIMUM_ANTICIPATION_SPEED);
+    }
 
     public SimulationConfig {
         if (laneCellsTotal < 2) {
@@ -31,7 +47,10 @@ public record SimulationConfig(
         if (laneChangeThresholdCells < 1) {
             throw new IllegalArgumentException("Lane-change threshold must be at least 1.");
         }
-        validateProbability("Spawn probability", spawnProbability);
+        validateProbability(spawnProbability);
+        if (minimumAnticipationSpeed < 1) {
+            throw new IllegalArgumentException("Minimum anticipation speed must be at least 1.");
+        }
     }
 
     public int outerRingCells() {
@@ -47,9 +66,9 @@ public record SimulationConfig(
         return (int) Math.round(totalCells * outerFraction);
     }
 
-    private static void validateProbability(String name, double probability) {
+    private static void validateProbability(double probability) {
         if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
-            throw new IllegalArgumentException(name + " must be between 0 and 1.");
+            throw new IllegalArgumentException("Spawn probability" + " must be between 0 and 1.");
         }
     }
 }
