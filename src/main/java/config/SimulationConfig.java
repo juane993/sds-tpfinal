@@ -28,10 +28,8 @@ public record SimulationConfig(
             throw new IllegalArgumentException(
                     "Maximum speed must be non-negative and smaller than each lane length.");
         }
-        if (laneChangeThresholdCells < Math.max(1, maximumSpeed)
-                || laneChangeThresholdCells >= Math.min(innerCells, outerCells)) {
-            throw new IllegalArgumentException(
-                    "Lane-change threshold must be at least maximum speed and smaller than each ring lane.");
+        if (laneChangeThresholdCells < 1) {
+            throw new IllegalArgumentException("Lane-change threshold must be at least 1.");
         }
         validateProbability("Spawn probability", spawnProbability);
     }

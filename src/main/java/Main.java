@@ -5,16 +5,22 @@ import config.SimulationConfig;
 import model.Lane;
 import output.CsvResultsWriter;
 import simulation.RoundaboutSimulation;
+import simulation.SimulationExperimentRunner;
 
 public class Main {
     private static final SimulationConfig DEFAULT_CONFIG =
             new SimulationConfig(8, 100, 1.2, 3, 12, 0.25, 42);
     private static final int DEFAULT_STEPS = 40;
     private static final Path DEFAULT_CSV_PATH = Path.of("output", "simulation-results.csv");
+    private static final Path DEFAULT_EXPERIMENT_CSV_PATH = Path.of("output", "simulation-experiments.csv");
 
     public static void main(String[] args) throws IOException {
         if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
             printUsage();
+            return;
+        }
+        if (args.length > 0 && args[0].equals("--sweep")) {
+            runSweep(args);
             return;
         }
         if (args.length != 0 && args.length != 8 && args.length != 9) {
@@ -54,15 +60,69 @@ public class Main {
         csvWriter.writeSnapshot(simulation);
     }
 
+    private static void runSweep(String[] args) throws IOException {
+        boolean legacySweepArguments = args.length == 10 || args.length == 11;
+        boolean steppedSweepArguments = args.length == 12 || args.length == 13;
+        if (args.length != 1 && !legacySweepArguments && !steppedSweepArguments) {
+            printUsage();
+            throw new IllegalArgumentException(
+                    "Sweep mode expects no parameters, nine or ten legacy values, or eleven or twelve step-aware values.");
+        }
+
+        double probabilityMinimum = args.length == 1 ? 0.10 : Double.parseDouble(args[1]);
+        double probabilityMaximum = args.length == 1 ? 0.20 : Double.parseDouble(args[2]);
+        double probabilityStep = args.length == 1 ? 0.01 : Double.parseDouble(args[3]);
+        int maximumSpeedMinimum = args.length == 1 ? 5 : Integer.parseInt(args[4]);
+        int maximumSpeedMaximum = args.length == 1 ? 10 : Integer.parseInt(args[5]);
+        int maximumSpeedStep = args.length == 1 || legacySweepArguments ? 1 : Integer.parseInt(args[6]);
+        int thresholdMinimum = args.length == 1
+                ? 1
+                : Integer.parseInt(args[legacySweepArguments ? 6 : 7]);
+        int thresholdMaximum = args.length == 1
+                ? 100
+                : Integer.parseInt(args[legacySweepArguments ? 7 : 8]);
+        int thresholdStep = args.length == 1 || legacySweepArguments ? 1 : Integer.parseInt(args[9]);
+        int steps = args.length == 1
+                ? DEFAULT_STEPS
+                : Integer.parseInt(args[legacySweepArguments ? 8 : 10]);
+        long seed = args.length == 1
+                ? DEFAULT_CONFIG.seed()
+                : Long.parseLong(args[legacySweepArguments ? 9 : 11]);
+        boolean hasOutputPath = legacySweepArguments ? args.length == 11 : args.length == 13;
+        Path csvPath = hasOutputPath
+                ? Path.of(args[args.length - 1])
+                : DEFAULT_EXPERIMENT_CSV_PATH;
+
+        long runCount = new SimulationExperimentRunner().run(
+                DEFAULT_CONFIG,
+                probabilityMinimum,
+                probabilityMaximum,
+                probabilityStep,
+                maximumSpeedMinimum,
+                maximumSpeedMaximum,
+                maximumSpeedStep,
+                thresholdMinimum,
+                thresholdMaximum,
+                thresholdStep,
+                steps,
+                seed,
+                csvPath);
+        System.out.println("Completed " + runCount + " experiment combinations.");
+        System.out.println("CSV results saved to " + csvPath.toAbsolutePath());
+    }
+
     private static void printUsage() {
         System.out.println("Two-lane, four-arm roundabout traffic simulation");
         System.out.println("Usage: java Main [laneCellsTotal ringCellsTotal outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]]");
         System.out.println("Defaults: 8 100 1.2 3 12 0.25 40 42");
+        System.out.println("Sweep: java Main --sweep [spawnMin spawnMax spawnStep maxSpeedMin maxSpeedMax maxSpeedStep thresholdMin thresholdMax thresholdStep steps seed [outputCsv]]");
+        System.out.println("Sweep defaults: 0.10 0.20 0.01 5 10 1 1 100 1 40 42");
         System.out.println("laneCellsTotal: cells in each inbound and outbound lane.");
         System.out.println("ringCellsTotal: total cells across both circular lanes.");
         System.out.println("outerRadiusRatio: outer circle radius divided by inner circle radius.");
         System.out.println("laneChangeThresholdCells: remaining ring cells before requesting an outer-lane change.");
         System.out.println("spawnProbability: chance of one spawn attempt on each arm per step.");
         System.out.println("outputCsv: optional file path; defaults to output/simulation-results.csv.");
+        System.out.println("Sweep output includes run parameters on summary and vehicle snapshot rows.");
     }
 }

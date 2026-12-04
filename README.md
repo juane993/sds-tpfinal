@@ -30,6 +30,39 @@ For example:
 java -cp target\classes Main 8 100 1.2 3 12 0.25 40 42 output\simulation-results.csv
 ```
 
+## Parameter sweep
+
+Run every combination of generation probability, maximum speed, and lane-change
+anticipation threshold:
+
+```powershell
+java -cp target\classes Main --sweep
+```
+
+By default this runs spawn probabilities from `0.10` through `0.20` in `0.01`
+increments, maximum speeds from `5` through `10`, and anticipation thresholds
+from `1` through `100` cells. This produces 6,600 runs, each using 40 steps and
+seed 42. The approach/exit length is increased to 11 cells for the sweep so
+maximum speed 10 is valid; ring geometry remains unchanged. Thresholds shorter
+than maximum speed and thresholds longer than a ring lane are supported: they
+respectively request a lane change closer to the exit or make the request
+eligible throughout the ring.
+
+The ranges and run settings can be supplied explicitly:
+
+```text
+java Main --sweep spawnMin spawnMax spawnStep maxSpeedMin maxSpeedMax maxSpeedStep thresholdMin thresholdMax thresholdStep steps seed [outputCsv]
+```
+
+For example, `java Main --sweep 0.10 0.20 0.01 5 9 2 1 99 2 40 42 output\experiments.csv`.
+Each parameter range must be evenly divisible by its step, and all steps must
+be positive. Maximum-speed and anticipation steps default to `1` in the
+standard sweep; the earlier custom syntax without those two step arguments is
+still accepted and uses `1` for each. Sweep results are written to
+`output\simulation-experiments.csv` by default. They include a summary row for
+every combination (including runs with no spawned cars) plus vehicle snapshot
+rows; the first columns identify the run and its parameters.
+
 To create the HTML and MP4 animation, install the Python dependencies and run:
 
 ```powershell
@@ -39,6 +72,20 @@ python scripts\animate_simulation.py output\simulation-results.csv --lane-cells-
 
 The animation defaults to `output\roundabout-animation.html` and
 `output\roundabout-animation.mp4`.
+
+To plot active vehicles over time as points, and completed trips by timestep
+and by total distance travelled, run:
+
+```powershell
+python scripts\plot_active_vehicles.py output\simulation-results.csv
+python scripts\plot_exit_statistics.py output\simulation-results.csv
+```
+
+These scripts save `output\active-vehicles-by-step.png`,
+`output\completed-vehicles-by-step.png`, and
+`output\exited-vehicle-distances.png` by default. The completed-trip charts
+count only snapshots marked `completed=true`; the distance chart uses the
+vehicle's final `distanceTravelledCells` value.
 
 ## Parameters and validation
 
@@ -50,8 +97,7 @@ remaining cells. The configuration rejects:
 - Fewer than 2 cells per approach/exit, fewer than 8 ring cells total, or fewer
   than 4 cells in either ring lane after splitting.
 - A negative `maximumSpeed` or one greater than or equal to the shortest lane.
-- A lane-change threshold below `max(1, maximumSpeed)` or greater than or equal
-  to the shorter ring lane.
+- A lane-change threshold below 1.
 - A non-finite spawn probability or one outside `[0, 1]`.
 
 The seed makes the random sequence reproducible for identical parameters.
