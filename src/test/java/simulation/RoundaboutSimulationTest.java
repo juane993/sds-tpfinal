@@ -9,10 +9,10 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class RoundaboutSimulationTest {
     @Test
@@ -149,6 +149,70 @@ class RoundaboutSimulationTest {
             // Destination 1 is about 13 outer cells away (<= n_ant); destination 2 is about 27 away.
             assertEquals(destination == 1 ? Lane.OUTER : Lane.INNER, snapshot.lane());
         }
+    }
+
+    @Test
+    void gridlockedSystemIsDetectedAsFrozenAndNeverChangesAgain() {
+        SimulationConfig config = new SimulationConfig(11, 100, 1.2, 5, 10, 0.4, 42);
+        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+
+        int steps = 0;
+        while (!simulation.isFrozen() && steps < 5000) {
+            simulation.step();
+            steps++;
+        }
+        assertTrue(simulation.isFrozen(), "A saturated ring should gridlock well before 5000 steps.");
+
+        List<String> frozenState = positionsAndSpeeds(simulation);
+        long spawned = simulation.getTotalSpawned();
+        long completed = simulation.getTotalCompleted();
+        for (int step = 0; step < 100; step++) {
+            simulation.step();
+            assertTrue(simulation.isFrozen());
+        }
+        assertEquals(frozenState, positionsAndSpeeds(simulation));
+        assertEquals(spawned, simulation.getTotalSpawned());
+        assertEquals(completed, simulation.getTotalCompleted());
+        assertTrue(frozenState.stream().allMatch(entry -> entry.endsWith("v0")));
+    }
+
+    @Test
+    void zeroSpeedVehiclesAreFrozenOnlyWhenNothingCanChangeAnymore() throws ReflectiveOperationException {
+        // Speed 0 and no spawning: the single vehicle can never move.
+        RoundaboutSimulation stuck = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 0, 12, 0.0, 42));
+        vehicleArray(stuck, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
+        stuck.step();
+        assertTrue(stuck.isFrozen());
+
+        // Same vehicle, but spawning is possible on free spawn cells: the system is not frozen.
+        RoundaboutSimulation spawning = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 0, 12, 0.5, 42));
+        vehicleArray(spawning, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
+        spawning.step();
+        assertFalse(spawning.isFrozen());
+    }
+
+    @Test
+    void movingOrEmptyOrJustSpawnedSystemsAreNotFrozen() throws ReflectiveOperationException {
+        RoundaboutSimulation moving = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 0.0, 42));
+        vehicleArray(moving, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
+        moving.step();
+        assertFalse(moving.isFrozen());
+
+        RoundaboutSimulation empty = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 0.0, 42));
+        empty.step();
+        assertFalse(empty.isFrozen());
+
+        // Vehicles spawned in this step have speed 0 but will move next step.
+        RoundaboutSimulation fullSpawn = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 1.0, 42));
+        fullSpawn.step();
+        assertFalse(fullSpawn.isFrozen());
+    }
+
+    private static List<String> positionsAndSpeeds(RoundaboutSimulation simulation) {
+        return simulation.getVehicleSnapshots().stream()
+                .map(snapshot -> snapshot.vehicleId() + ":" + snapshot.segment() + ":" + snapshot.arm() + ":"
+                        + snapshot.lane() + ":" + snapshot.position() + ":v" + snapshot.velocity())
+                .toList();
     }
 
     private static Vehicle[][] vehicleArray(RoundaboutSimulation simulation, String fieldName)

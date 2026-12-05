@@ -49,6 +49,11 @@ public class Main {
             for (int step = 0; step < steps; step++) {
                 simulation.step();
                 writeState(simulation, csvWriter);
+                if (simulation.isFrozen()) {
+                    System.out.println("System completely frozen at step " + simulation.getTimeStep()
+                            + "; stopping early (requested " + steps + " steps).");
+                    break;
+                }
             }
         }
         System.out.println("CSV results saved to " + csvPath.toAbsolutePath());

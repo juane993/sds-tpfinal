@@ -68,6 +68,9 @@ public final class SimulationExperimentRunner {
                         for (int step = 0; step < steps; step++) {
                             simulation.step();
                             writer.writeExperimentSnapshot(simulation, runCount, config);
+                            if (simulation.isFrozen()) {
+                                break; // nothing can change anymore; the summary row records the stop step
+                            }
                         }
                         writer.writeExperimentSummary(simulation, runCount, config);
                         if (threshold >= laneChangeThresholdMaximum) {

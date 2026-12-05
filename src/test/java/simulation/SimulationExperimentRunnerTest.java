@@ -38,7 +38,7 @@ class SimulationExperimentRunnerTest {
 
         assertEquals(9, runCount);
         var rows = Files.readAllLines(outputPath);
-        assertTrue(rows.get(0).startsWith(
+        assertTrue(rows.getFirst().startsWith(
                 "recordType,runId,spawnProbability,maximumSpeed,laneChangeThresholdCells,step,"));
         Set<String> runParameters = rows.stream()
                 .skip(1)
@@ -86,6 +86,22 @@ class SimulationExperimentRunnerTest {
         assertEquals("summary", fields[0]);
         assertEquals("0", fields[16]);
         assertEquals("0", fields[17]);
+    }
+
+    @Test
+    void stopsARunEarlyWhenTheSystemFreezes() throws Exception {
+        Path outputPath = temporaryDirectory.resolve("frozen-run.csv");
+        SimulationConfig baseConfig = new SimulationConfig(11, 100, 1.2, 3, 12, 0.25, 42);
+
+        long runCount = new SimulationExperimentRunner().run(
+                baseConfig, 0.4, 0.4, 0.1, 5, 5, 1, 10, 10, 1, 3000, 42, outputPath);
+
+        assertEquals(1, runCount);
+        var rows = Files.readAllLines(outputPath);
+        String[] summary = rows.getLast().split(",", -1);
+        assertEquals("summary", summary[0]);
+        long lastStep = Long.parseLong(summary[5]);
+        assertTrue(lastStep > 0 && lastStep < 3000, "The run should stop early, but ended at step " + lastStep);
     }
 
     @Test

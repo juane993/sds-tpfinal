@@ -7,6 +7,7 @@ import model.Vehicle;
 import model.VehicleSnapshot;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
@@ -30,6 +31,7 @@ public final class RoundaboutSimulation {
     private long nextVehicleId;
     private long totalSpawned;
     private long totalCompleted;
+    private boolean frozen;
 
     public RoundaboutSimulation(SimulationConfig config) {
         if (config == null) {
@@ -47,6 +49,9 @@ public final class RoundaboutSimulation {
 
     public void step() {
         completedThisStep.clear();
+        Vehicle[][] previousApproaches = approaches;
+        Vehicle[][] previousRing = ring;
+        Vehicle[][] previousExits = exits;
         Vehicle[][] nextExits = advanceExits();
         Vehicle[][] nextRing = advanceRing(nextExits);
         Vehicle[][] nextApproaches = advanceApproaches();
@@ -59,6 +64,40 @@ public final class RoundaboutSimulation {
         exits = nextExits;
         spawnVehicles();
         timeStep++;
+        frozen = isPermanentlyFrozen(previousApproaches, previousRing, previousExits);
+    }
+
+    /**
+     * True once the system is completely frozen: the last step left every vehicle exactly where it was
+     * (so all velocities are 0), at least one vehicle is present, and no new vehicle can ever be spawned
+     * (spawning is disabled or every spawn cell is occupied). Since the dynamics are deterministic apart
+     * from spawning, nothing can ever change again, so there is no point in simulating further.
+     */
+    public boolean isFrozen() {
+        return frozen;
+    }
+
+    private boolean isPermanentlyFrozen(
+            Vehicle[][] previousApproaches, Vehicle[][] previousRing, Vehicle[][] previousExits) {
+        if (!completedThisStep.isEmpty()) {
+            return false;
+        }
+        if (!Arrays.deepEquals(previousApproaches, approaches)
+                || !Arrays.deepEquals(previousRing, ring)
+                || !Arrays.deepEquals(previousExits, exits)) {
+            return false;
+        }
+        boolean anyVehicle = false;
+        boolean spawnPossible = config.spawnProbability() > 0;
+        boolean someSpawnCellFree = false;
+        for (int arm = 0; arm < ARM_COUNT; arm++) {
+            anyVehicle |= countVehicles(approaches[arm]) + countVehicles(exits[arm]) > 0;
+            someSpawnCellFree |= approaches[arm][0] == null;
+        }
+        for (Lane lane : Lane.values()) {
+            anyVehicle |= countVehicles(ring[lane.index()]) > 0;
+        }
+        return anyVehicle && !(spawnPossible && someSpawnCellFree);
     }
 
     public long getTimeStep() {

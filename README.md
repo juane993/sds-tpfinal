@@ -234,6 +234,26 @@ The tests check deterministic vehicle flow, position and speed invariants,
 vehicle accounting, exit completion, and the behavior of outer- and inner-lane
 vehicles when a destination exit is occupied.
 
+## Early stop when the system is frozen
+
+At high generation rates the ring can gridlock: every vehicle has speed 0, nothing
+can move and no vehicle can ever be spawned again. `RoundaboutSimulation.isFrozen()`
+reports this state after each `step()`. It is true when all of the following hold:
+
+- the last step left every vehicle exactly where it was (all velocities are 0),
+- at least one vehicle is present, and
+- no spawn is possible: `spawnProbability` is 0 or all four spawn cells are occupied.
+
+The dynamics are deterministic apart from spawning, so a frozen state never changes
+again. `Main` (single run) and the sweep stop that run as soon as it is frozen
+instead of simulating the remaining steps. There is no CSV schema change: the sweep
+summary row's `step` column holds the last simulated step, so a run with
+`step < requested steps` ended frozen, and its last snapshot is the state that
+persists for the rest of the time. When averaging cars present over time in the
+analysis, extend the final state to the requested number of steps (and do not
+treat the frozen window as a stationary flowing regime). A single run prints
+`System completely frozen at step N` to the console.
+
 ## CSV and animation
 
 The CSV contains a snapshot for each active vehicle and completed vehicles for
