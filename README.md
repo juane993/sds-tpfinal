@@ -315,3 +315,84 @@ separate paths.
 
 The animator rejects a CSV with no vehicle records. This can happen when there
 are zero steps or no vehicles spawn.
+
+## Isolated `ihateu` package
+
+`src/main/java/ihateu` is a standalone, simplified roundabout engine. It does
+not import the main `simulation`, `model`, `config`, or `output` packages, so it
+can be run and studied on its own. Its `step()` method advances the simulation by
+exactly one tick, updates the cell matrix, and records a snapshot of every active
+car. Completed cars are recorded once with `completed=true`.
+
+### Run the simulation
+
+Build the project (Java 25, or override the release if your JDK is older):
+
+```bash
+mvn -q -Dmaven.compiler.release=21 package
+```
+
+The `ihateu.Main` runner takes:
+
+```text
+genProbability maxVel maxT [outputCsv] [seed]
+```
+
+For example:
+
+```bash
+java -cp target/classes ihateu.Main 0.35 5 200 output/ihateu-simulation.csv 42
+```
+
+This generates at most one car per arm per step with probability `0.35`, allows
+speeds up to `5`, runs `200` steps, uses seed `42`, and writes
+`output/ihateu-simulation.csv`. The default output is
+`output/ihateu-simulation.csv`; the default seed is `42`.
+
+The CSV schema is:
+
+```text
+step,carId,x,y,speed,phase,origin,destination,completed
+```
+
+`phase` is `APPROACH`, `RING`, or `EXIT`. On the ring, `x` is the ring cell and
+`y = 1`. On an approach or exit lane, `x` is the arm column and `y` is the
+distance from the ring.
+
+### Animate the result
+
+Install the Python dependencies once:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Then render the isolated simulation:
+
+```bash
+python scripts/animate_ihateu.py output/ihateu-simulation.csv \
+  --output output/ihateu-animation.html \
+  --mp4-output output/ihateu-animation.mp4 \
+  --frames-per-step 2 \
+  --slowdown 1 \
+  --interval-ms 100
+```
+
+`--mp4-output` is optional; omit it for HTML only. To skip the HTML and write
+only the MP4, pass `--no-html` together with `--mp4-output`.
+
+The animator uses a roundabout polar view: the ring cell `x` maps to an angle,
+the row `y` maps to the radius, cars are colored by destination, marker shape
+shows the phase, and an `X` marks a completed trip. `--frames-per-step` inserts
+interpolated frames between CSV steps and `--slowdown` repeats frames for slower
+playback. The self-contained HTML embeds every rendered frame, so long runs with
+many interpolated frames can produce a large file; use a shorter `maxT`, fewer
+frames per step, or `--no-html` for long animations.
+
+Tests for the isolated package live in `src/test/java/ihateu` and run with:
+
+```bash
+mvn -q -Dmaven.compiler.release=21 test
+```
