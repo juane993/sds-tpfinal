@@ -1,9 +1,11 @@
 # Roundabout traffic simulation
 
-This project simulates traffic on a four-arm roundabout. Each arm has one inbound
-approach lane and one outbound exit lane. The roundabout itself has two circular
-lanes: inner and outer. Vehicles are tracked through the approach, ring, and exit
-segments and written to a per-step CSV file.
+This project simulates traffic on a four-arm roundabout with right-hand traffic.
+Vehicles circulate counterclockwise (N -> W -> S -> E), so the outer ring lane is
+the right-hand exit lane and the inner ring lane is the faster overtaking lane.
+Each arm has one inbound approach lane and one outbound exit lane. The roundabout
+itself has two circular lanes: inner and outer. Vehicles are tracked through the
+approach, ring, and exit segments and written to a per-step CSV file.
 
 ## Run
 
@@ -14,21 +16,20 @@ mvn package
 java -cp target\classes Main
 ```
 
-The default run uses 8 cells for each approach/exit, 100 cells in the outer ring
-lane (25 per quarter; the inner lane then has 83), maximum speed 5, 4000 steps, and
-seed 42. It writes
-`output\simulation-results.csv`.
+Each approach and exit lane is fixed at 8 cells. The default run uses 100 cells
+in the outer ring lane (25 per quarter; the inner lane then has 83), maximum speed
+5, 4000 steps, and seed 42. It writes `output\simulation-results.csv`.
 
 The optional arguments are:
 
 ```text
-laneCellsTotal outerRingCells outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]
+outerRingCells outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]
 ```
 
 For example:
 
 ```powershell
-java -cp target\classes Main 8 100 1.2 5 12 0.25 4000 42 output\simulation-results.csv
+java -cp target\classes Main 100 1.2 5 12 0.25 4000 42 output\simulation-results.csv
 ```
 
 ## Parameter sweep
@@ -45,9 +46,8 @@ increments, maximum speeds from `1` through `10`, and anticipation thresholds
 from `1` through `25` cells (one quarter of the outer lane). This produces 2,750
 runs, each using at most 4000 steps and seed 42. Every step of every run is
 logged, so a default sweep produces a very large CSV; pass a smaller `steps` or
-narrower ranges for exploratory sweeps. The approach/exit length is
-increased to 11 cells for the sweep so maximum speed 10 is valid; ring geometry
-remains unchanged.
+narrower ranges for exploratory sweeps. Approach and exit lanes stay fixed at 8
+cells for every run, and the sweep uses the same ring geometry as a single run.
 
 Choosing the ranges for the 25-cells-per-quarter geometry:
 
@@ -81,11 +81,33 @@ To create the HTML and MP4 animation, install the Python dependencies and run:
 
 ```powershell
 python -m pip install -r requirements.txt
-python scripts\animate_simulation.py output\simulation-results.csv --lane-cells-total 8 --outer-ring-cells 100 --outer-radius-ratio 1.2
+python scripts\animate_simulation.py output\simulation-results.csv --outer-ring-cells 100 --outer-radius-ratio 1.2
 ```
 
 The animation defaults to `output\roundabout-animation.html` and
-`output\roundabout-animation.mp4`.
+`output\roundabout-animation.mp4`. By default it renders one discrete frame per
+CSV step. Three options control smoothness and playback speed:
+
+- `--frames-per-step N` renders `N` frames per CSV step (default `1`). Values above
+  `1` insert interpolated frames between consecutive snapshots. Ring wrap-around,
+  lane changes, approach/exit transfers, and completed trips are interpolated;
+  vehicles that spawn appear on their actual CSV step.
+- `--slowdown N` repeats every rendered frame `N` times (default `1`), slowing both
+  the HTML and MP4 output without changing the underlying simulation data.
+- `--interval-ms MS` sets the delay between rendered frames (default `150` ms).
+- `--no-html` skips HTML generation and writes only the MP4. This is useful for
+  long animations because the self-contained HTML embeds every frame and can
+  become very large; `--output` is ignored when this flag is used.
+
+For example, this renders four interpolated frames per step and plays each frame
+twice, so every simulation step lasts eight rendered frames:
+
+```powershell
+python scripts\animate_simulation.py output\simulation-results.csv --outer-ring-cells 100 --outer-radius-ratio 1.2 --frames-per-step 4 --slowdown 2
+```
+
+Large `--frames-per-step` or `--slowdown` values increase rendering time and
+output length substantially.
 
 To plot active vehicles over time as points, and completed trips by timestep
 and by total distance travelled, run:
@@ -119,16 +141,21 @@ vehicles. They save `output\sweep-active-vehicles-by-step.png`,
 
 ## Parameters and validation
 
-`outerRingCells` is the number of cells of the outer ring lane (default 100, i.e.
-25 per quarter: an exaggeratedly large roundabout). Both lanes use the same cell
-size, so the inner lane has `round(outerRingCells / outerRadiusRatio)` cells (83
-for ratio 1.2, about 20.75 per quarter). Arm `k` (0..3) sits at cell
-`k * laneCells / 4` of each ring lane, e.g. outer cells 0, 25, 50, 75. The
+`outerRingCells` (`#cells`) is the number of cells of the outer ring lane only
+(default 100, i.e. 25 per quarter: an exaggeratedly large roundabout). Both lanes
+use the same cell size, so the inner lane has
+`round(outerRingCells / outerRadiusRatio)` cells (83 for ratio 1.2, about 20.75
+per quarter). Positions increase counterclockwise, so arm `k` (N=0, E=1, S=2,
+W=3) sits at cell `((4 - k) % 4) * ringCells / 4`; for the outer lane that is
+N = 0, W = 25, S = 50, E = 75. The animator uses the same definition: pass
+`--outer-ring-cells` and it derives the inner lane with the same rounding.
+
+Approach and exit lanes are fixed at 8 cells and are not configurable. The
 configuration rejects:
 
 - Non-finite or `outerRadiusRatio <= 1`.
-- Fewer than 2 cells per approach/exit, or fewer than 4 cells in either ring lane.
-- A negative `maximumSpeed` or one greater than or equal to the shortest lane.
+- Fewer than 4 cells in either ring lane.
+- A negative `maximumSpeed` or one greater than or equal to the shortest ring lane.
 - A lane-change threshold below 1.
 - A non-finite spawn probability or one outside `[0, 1]`.
 
@@ -159,17 +186,18 @@ At the end of each simulation step, the simulator considers each arm separately:
    the ring (see "Ring lane choice"). The CSV `lane` of a vehicle that is still on
    an approach is a placeholder (`outer`) and carries no meaning.
 
-Each approach has `laneCellsTotal` cells, so it can hold a finite queue. A full
-spawn cell prevents further spawning on that arm, while other arms continue to
-make their own attempts.
+Each approach has 8 cells, so it can hold a finite queue. A full spawn cell
+prevents further spawning on that arm, while other arms continue to make their
+own attempts.
 
 ## One simulation step
 
 Each call to `step()` performs these operations in order:
 
-1. Advance vehicles already on exit roads. A vehicle is completed when it reaches
-   the last exit cell, `laneCellsTotal - 1`. This is the point aligned with the
-   spawn cells at the far ends of the approaches.
+1. Advance vehicles already on exit roads. A vehicle transfers into exit cell 0,
+   traverses the 8-cell exit lane, and is completed (removed) when it reaches the
+   last exit cell, 7. This is the point aligned with the spawn cells at the far
+   ends of the approaches.
 2. Advance the ring, using the exit-road occupancy after those exits have moved.
    The simulator reserves each available exit entry cell so that at most one ring
    vehicle can claim it during the step.

@@ -19,7 +19,7 @@ class SimulationExperimentRunnerTest {
     @Test
     void runsEverySpeedAndThresholdCombinationAndLabelsCsvRows() throws Exception {
         Path outputPath = temporaryDirectory.resolve("experiments.csv");
-        SimulationConfig baseConfig = new SimulationConfig(8, 100, 1.2, 3, 12, 0.25, 42);
+        SimulationConfig baseConfig = new SimulationConfig(100, 1.2, 3, 12, 0.25, 42);
 
         long runCount = new SimulationExperimentRunner().run(
                 baseConfig,
@@ -63,7 +63,7 @@ class SimulationExperimentRunnerTest {
     @Test
     void writesSummaryForRunWithNoVehicleSnapshots() throws Exception {
         Path outputPath = temporaryDirectory.resolve("empty-run.csv");
-        SimulationConfig baseConfig = new SimulationConfig(8, 100, 1.2, 3, 12, 0.25, 42);
+        SimulationConfig baseConfig = new SimulationConfig(100, 1.2, 3, 12, 0.25, 42);
 
         long runCount = new SimulationExperimentRunner().run(
                 baseConfig,
@@ -91,7 +91,7 @@ class SimulationExperimentRunnerTest {
     @Test
     void stopsARunEarlyWhenTheSystemFreezes() throws Exception {
         Path outputPath = temporaryDirectory.resolve("frozen-run.csv");
-        SimulationConfig baseConfig = new SimulationConfig(11, 100, 1.2, 3, 12, 0.25, 42);
+        SimulationConfig baseConfig = new SimulationConfig(100, 1.2, 3, 12, 0.25, 42);
 
         long runCount = new SimulationExperimentRunner().run(
                 baseConfig, 0.4, 0.4, 0.1, 5, 5, 1, 10, 10, 1, 3000, 42, outputPath);
@@ -106,9 +106,9 @@ class SimulationExperimentRunnerTest {
 
     @Test
     void acceptsAnticipationThresholdsAcrossRequestedRange() {
-        assertEquals(1, new SimulationConfig(11, 100, 1.2, 10, 1, 0.1, 42)
+        assertEquals(1, new SimulationConfig(100, 1.2, 10, 1, 0.1, 42)
                 .laneChangeThresholdCells());
-        assertEquals(100, new SimulationConfig(11, 100, 1.2, 10, 100, 0.1, 42)
+        assertEquals(100, new SimulationConfig(100, 1.2, 10, 100, 0.1, 42)
                 .laneChangeThresholdCells());
     }
 }

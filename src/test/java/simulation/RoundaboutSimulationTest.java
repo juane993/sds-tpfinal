@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RoundaboutSimulationTest {
     @Test
     void seededSimulationIsDeterministicAndPreservesTrafficInvariants() {
-        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 3, 12, 0.8, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 3, 12, 0.8, 42);
         RoundaboutSimulation first = new RoundaboutSimulation(config);
         RoundaboutSimulation second = new RoundaboutSimulation(config);
         boolean observedCompletion = false;
@@ -59,7 +59,7 @@ class RoundaboutSimulationTest {
     @Test
     void blockedExitStopsOuterVehicleButInnerVehicleContinuesAndTransfersWhenClear()
             throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(4, 100, 1.2, 3, 12, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 3, 12, 0.0, 42);
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         Vehicle[][] ring = vehicleArray(simulation, "ring");
         ring[Lane.OUTER.index()][config.outerRingCells() - 1] =
@@ -93,7 +93,7 @@ class RoundaboutSimulationTest {
 
     @Test
     void innerVehicleNearExitSlowsToMinimumAnticipationSpeedButDoesNotStop() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 10, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 5, 10, 0.0, 42);
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         Vehicle[][] ring = vehicleArray(simulation, "ring");
         // Outer cell at the mapped position is occupied, so the lane change is impossible this step.
@@ -110,7 +110,7 @@ class RoundaboutSimulationTest {
 
     @Test
     void innerVehicleNearExitMovesToOuterLaneWhenPossible() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 10, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 5, 10, 0.0, 42);
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         Vehicle[][] ring = vehicleArray(simulation, "ring");
         ring[Lane.INNER.index()][0] = new Vehicle(1, 0, 1, Lane.INNER, 2, 8, 0);
@@ -122,7 +122,7 @@ class RoundaboutSimulationTest {
 
     @Test
     void vehicleFarFromExitMovesToTheFasterLane() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 5, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 5, 5, 0.0, 42);
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         Vehicle[][] ring = vehicleArray(simulation, "ring");
         // Vehicle 1 is stuck right behind vehicle 2 in the inner lane; the outer lane is free.
@@ -136,8 +136,9 @@ class RoundaboutSimulationTest {
 
     @Test
     void enteringVehicleTakesOuterLaneNearItsExitAndInnerLaneOtherwise() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(4, 100, 1.2, 3, 30, 0.0, 42);
-        for (int destination : new int[] {1, 2}) {
+        SimulationConfig config = new SimulationConfig(100, 1.2, 3, 30, 0.0, 42);
+        // Counterclockwise: from N, W is the right turn (25 cells), S is straight (50 cells).
+        for (int destination : new int[] {3, 2}) {
             RoundaboutSimulation simulation = new RoundaboutSimulation(config);
             Vehicle[][] approaches = vehicleArray(simulation, "approaches");
             approaches[0][config.laneCellsTotal() - 1] = new Vehicle(1, 0, destination, Lane.OUTER, 1, 0, 0);
@@ -146,22 +147,22 @@ class RoundaboutSimulationTest {
 
             VehicleSnapshot snapshot = snapshotFor(simulation, 1);
             assertEquals(SegmentType.RING, snapshot.segment());
-            // Destination 1 is 25 outer cells away (<= n_ant = 30); destination 2 is 50 away.
-            assertEquals(destination == 1 ? Lane.OUTER : Lane.INNER, snapshot.lane());
+            // Destination W (arm 3) is 25 outer cells away (<= n_ant = 30); S (arm 2) is 50 away.
+            assertEquals(destination == 3 ? Lane.OUTER : Lane.INNER, snapshot.lane());
         }
     }
 
     @Test
     void ringHas100OuterCellsAnd25PerQuarterWithArmsAtQuarterPositions() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 30, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 5, 30, 0.0, 42);
         assertEquals(100, config.outerRingCells());
         assertEquals(83, config.innerRingCells()); // round(100 / 1.2)
 
-        // A vehicle arriving from arm 2 (index 2) enters the outer lane at 2 * 100 / 4 = 50
-        // because its exit (arm 3) is 25 cells away, which is within n_ant = 30.
+        // A vehicle arriving from arm 2 (S) enters the outer lane at 50. Counterclockwise,
+        // its right exit is arm 1 (E) at 75, i.e. 25 cells away, which is within n_ant = 30.
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         vehicleArray(simulation, "approaches")[2][config.laneCellsTotal() - 1] =
-                new Vehicle(1, 2, 3, Lane.OUTER, 1, 0, 0);
+                new Vehicle(1, 2, 1, Lane.OUTER, 1, 0, 0);
         simulation.step();
         VehicleSnapshot snapshot = snapshotFor(simulation, 1);
         assertEquals(Lane.OUTER, snapshot.lane());
@@ -169,8 +170,27 @@ class RoundaboutSimulationTest {
     }
 
     @Test
+    void rightTurnFromEveryArmIsOneQuarterLapCounterclockwise() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(100, 1.2, 3, 25, 0.0, 42);
+        for (int arm = 0; arm < 4; arm++) {
+            int rightTurnDestination = (arm + 3) % 4;
+            RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+            vehicleArray(simulation, "approaches")[arm][config.laneCellsTotal() - 1] =
+                    new Vehicle(1, arm, rightTurnDestination, Lane.OUTER, 1, 0, 0);
+
+            simulation.step();
+
+            VehicleSnapshot snapshot = snapshotFor(simulation, 1);
+            assertEquals(SegmentType.RING, snapshot.segment());
+            assertEquals(Lane.OUTER, snapshot.lane());
+            // N = 0, W = 25, S = 50, E = 75: arms advance counterclockwise.
+            assertEquals(((4 - arm) % 4) * config.outerRingCells() / 4, snapshot.position());
+        }
+    }
+
+    @Test
     void gridlockedSystemIsDetectedAsFrozenAndNeverChangesAgain() {
-        SimulationConfig config = new SimulationConfig(11, 100, 1.2, 5, 10, 0.4, 42);
+        SimulationConfig config = new SimulationConfig(100, 1.2, 5, 10, 0.4, 42);
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
 
         int steps = 0;
@@ -196,13 +216,13 @@ class RoundaboutSimulationTest {
     @Test
     void zeroSpeedVehiclesAreFrozenOnlyWhenNothingCanChangeAnymore() throws ReflectiveOperationException {
         // Speed 0 and no spawning: the single vehicle can never move.
-        RoundaboutSimulation stuck = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 0, 12, 0.0, 42));
+        RoundaboutSimulation stuck = new RoundaboutSimulation(new SimulationConfig(100, 1.2, 0, 12, 0.0, 42));
         vehicleArray(stuck, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
         stuck.step();
         assertTrue(stuck.isFrozen());
 
         // Same vehicle, but spawning is possible on free spawn cells: the system is not frozen.
-        RoundaboutSimulation spawning = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 0, 12, 0.5, 42));
+        RoundaboutSimulation spawning = new RoundaboutSimulation(new SimulationConfig(100, 1.2, 0, 12, 0.5, 42));
         vehicleArray(spawning, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
         spawning.step();
         assertFalse(spawning.isFrozen());
@@ -210,17 +230,17 @@ class RoundaboutSimulationTest {
 
     @Test
     void movingOrEmptyOrJustSpawnedSystemsAreNotFrozen() throws ReflectiveOperationException {
-        RoundaboutSimulation moving = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 0.0, 42));
+        RoundaboutSimulation moving = new RoundaboutSimulation(new SimulationConfig(100, 1.2, 3, 12, 0.0, 42));
         vehicleArray(moving, "approaches")[0][0] = new Vehicle(1, 0, 1, Lane.OUTER, 0, 0, 0);
         moving.step();
         assertFalse(moving.isFrozen());
 
-        RoundaboutSimulation empty = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 0.0, 42));
+        RoundaboutSimulation empty = new RoundaboutSimulation(new SimulationConfig(100, 1.2, 3, 12, 0.0, 42));
         empty.step();
         assertFalse(empty.isFrozen());
 
         // Vehicles spawned in this step have speed 0 but will move next step.
-        RoundaboutSimulation fullSpawn = new RoundaboutSimulation(new SimulationConfig(8, 100, 1.2, 3, 12, 1.0, 42));
+        RoundaboutSimulation fullSpawn = new RoundaboutSimulation(new SimulationConfig(100, 1.2, 3, 12, 1.0, 42));
         fullSpawn.step();
         assertFalse(fullSpawn.isFrozen());
     }

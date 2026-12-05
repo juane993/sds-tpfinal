@@ -37,6 +37,7 @@ ROAD_CENTER_OFFSETS = {
     "approach": 1.25,
     "exit": -1.25,
 }
+ARM_SEGMENT_CELLS = 8
 VEHICLE_MARKER_AREA = 24
 REQUIRED_COLUMNS = {
     "step",
@@ -100,7 +101,8 @@ def load_vehicle_records(csv_path):
 def position_to_xy(record, radii, lane_cells_total, ring_cells):
     if record["segment"] == "ring":
         lane_radius = radii[record["lane"]]
-        angle = math.pi / 2 - 2 * math.pi * record["position"] / ring_cells[record["lane"]]
+        # Ring positions increase counterclockwise (N -> W -> S -> E).
+        angle = math.pi / 2 + 2 * math.pi * record["position"] / ring_cells[record["lane"]]
         radius = lane_radius
         lateral_offset = 0
     else:
@@ -123,6 +125,117 @@ def position_to_xy(record, radii, lane_cells_total, ring_cells):
     )
 
 
+def build_frame_specs(max_step, frames_per_step):
+    """Return (step, fraction) pairs, interpolating towards the next CSV step."""
+    specs = []
+    for step in range(max_step + 1):
+        subframes = 1 if step == max_step else frames_per_step
+        for subframe in range(subframes):
+            fraction = subframe / frames_per_step if subframe else 0.0
+            specs.append((step, fraction))
+    return specs
+
+
+def interpolate_xy(previous, current, fraction, radii, lane_cells_total, ring_cells):
+    """Interpolate between two records, including ring wrap-around and lane changes."""
+    if previous["segment"] == "ring" and current["segment"] == "ring":
+        start_angle = (
+            math.pi / 2
+            + 2 * math.pi * previous["position"] / ring_cells[previous["lane"]]
+        )
+        end_angle = (
+            math.pi / 2
+            + 2 * math.pi * current["position"] / ring_cells[current["lane"]]
+        )
+        angle_delta = (end_angle - start_angle + math.pi) % (2 * math.pi) - math.pi
+        angle = start_angle + angle_delta * fraction
+        start_radius = radii[previous["lane"]]
+        end_radius = radii[current["lane"]]
+        radius = start_radius + (end_radius - start_radius) * fraction
+        return radius * math.cos(angle), radius * math.sin(angle)
+
+    if previous["segment"] == current["segment"] and previous["arm"] == current["arm"]:
+        interpolated = dict(previous)
+        interpolated["position"] = (
+            previous["position"] + (current["position"] - previous["position"]) * fraction
+        )
+        return position_to_xy(interpolated, radii, lane_cells_total, ring_cells)
+
+    start = position_to_xy(previous, radii, lane_cells_total, ring_cells)
+    end = position_to_xy(current, radii, lane_cells_total, ring_cells)
+    return (
+        start[0] + (end[0] - start[0]) * fraction,
+        start[1] + (end[1] - start[1]) * fraction,
+    )
+
+
+def frame_vehicles(
+    step,
+    fraction,
+    records_by_step,
+    radii,
+    lane_cells_total,
+    ring_cells,
+):
+    """Build drawable vehicles for one rendered frame."""
+    if fraction == 0:
+        vehicles = []
+        for record in records_by_step.get(step, []):
+            x, y = position_to_xy(record, radii, lane_cells_total, ring_cells)
+            vehicles.append(
+                {
+                    "lane": record["lane"],
+                    "destination": record["destination"],
+                    "completed": record["completed"],
+                    "x": x,
+                    "y": y,
+                }
+            )
+        return vehicles
+
+    previous_records = {
+        record["vehicle_id"]: record for record in records_by_step.get(step, [])
+    }
+    next_records = {
+        record["vehicle_id"]: record for record in records_by_step.get(step + 1, [])
+    }
+    vehicles = []
+    for vehicle_id in previous_records.keys() | next_records.keys():
+        previous = previous_records.get(vehicle_id)
+        current = next_records.get(vehicle_id)
+        if previous is None:
+            # Vehicles that spawn in the next CSV step appear on that exact step.
+            continue
+
+        x, y = interpolate_xy(
+            previous,
+            current if current is not None else previous,
+            fraction,
+            radii,
+            lane_cells_total,
+            ring_cells,
+        )
+        target = current if current is not None else previous
+        lane = target["lane"]
+        if (
+            current is not None
+            and previous["segment"] == "ring"
+            and current["segment"] == "ring"
+            and previous["lane"] != current["lane"]
+        ):
+            lane = previous["lane"] if fraction < 0.5 else current["lane"]
+        vehicles.append(
+            {
+                "lane": lane,
+                "destination": target["destination"],
+                "completed": False if current is not None else previous["completed"],
+                "x": x,
+                "y": y,
+            }
+        )
+    return vehicles
+
+
 def create_animation(
     records_by_step,
     output_path,
@@ -131,8 +244,12 @@ def create_animation(
     inner_cells,
     outer_cells,
     interval_ms,
+    frames_per_step,
+    slowdown,
+    write_html=True,
 ):
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if write_html:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
     mp4_output_path.parent.mkdir(parents=True, exist_ok=True)
     ring_cells = {"inner": inner_cells, "outer": outer_cells}
     radii = {lane: count / (2 * math.pi) for lane, count in ring_cells.items()}
@@ -225,48 +342,60 @@ def create_animation(
     ]
     axes.legend(handles=legend, loc="upper right", fontsize="small")
 
-    def update(step):
-        vehicles = records_by_step.get(step, [])
+    def update(frame_spec):
+        step, fraction = frame_spec
+        vehicles = frame_vehicles(
+            step,
+            fraction,
+            records_by_step,
+            radii,
+            lane_cells_total,
+            ring_cells,
+        )
         for lane, scatter in lane_scatters.items():
             lane_vehicles = [vehicle for vehicle in vehicles if vehicle["lane"] == lane and not vehicle["completed"]]
-            coordinates = [
-                position_to_xy(vehicle, radii, lane_cells_total, ring_cells)
-                for vehicle in lane_vehicles
-            ]
+            coordinates = [(vehicle["x"], vehicle["y"]) for vehicle in lane_vehicles]
             scatter.set_offsets(np.asarray(coordinates, dtype=float).reshape((-1, 2)))
             scatter.set_facecolors([DESTINATION_COLORS[vehicle["destination"]] for vehicle in lane_vehicles])
             scatter.set_sizes([VEHICLE_MARKER_AREA] * len(lane_vehicles))
 
         completed = [vehicle for vehicle in vehicles if vehicle["completed"]]
-        completed_coordinates = [
-            position_to_xy(vehicle, radii, lane_cells_total, ring_cells)
-            for vehicle in completed
-        ]
+        completed_coordinates = [(vehicle["x"], vehicle["y"]) for vehicle in completed]
         completed_scatter.set_offsets(np.asarray(completed_coordinates, dtype=float).reshape((-1, 2)))
-        axes.set_title(f"Roundabout traffic - step {step} - vehicles {len(vehicles)}")
+        if fraction == 0:
+            step_label = str(step)
+        else:
+            subframe = round(fraction * frames_per_step)
+            step_label = f"{step} ({subframe}/{frames_per_step})"
+        axes.set_title(f"Roundabout traffic - step {step_label} - vehicles {len(vehicles)}")
         return (*lane_scatters.values(), completed_scatter)
 
+    frame_specs = build_frame_specs(max(records_by_step), frames_per_step)
+    playback_frames = [
+        frame_spec for frame_spec in frame_specs for _ in range(slowdown)
+    ]
     animation = FuncAnimation(
         figure,
         update,
-        frames=range(max(records_by_step) + 1),
+        frames=playback_frames,
         interval=interval_ms,
         blit=False,
         repeat=False,
     )
     fps = max(1, round(1000 / interval_ms))
     animation.save(mp4_output_path, writer="ffmpeg", fps=fps)
-    animation_html = animation.to_jshtml(fps=fps, default_mode="once")
-    page = (
-        "<!doctype html><html><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        "<title>Roundabout traffic animation</title></head><body>"
-        "<p>Each arm shows one inbound and one outbound lane. "
-        "Color shows destination, marker shape shows assigned ring lane, "
-        "and an X marks a completed trip.</p>"
-        f"{animation_html}</body></html>"
-    )
-    output_path.write_text(page, encoding="utf-8")
+    if write_html:
+        animation_html = animation.to_jshtml(fps=fps, default_mode="once")
+        page = (
+            "<!doctype html><html><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<title>Roundabout traffic animation</title></head><body>"
+            "<p>Each arm shows one inbound and one outbound lane. "
+            "Color shows destination, marker shape shows assigned ring lane, "
+            "and an X marks a completed trip.</p>"
+            f"{animation_html}</body></html>"
+        )
+        output_path.write_text(page, encoding="utf-8")
     plt.close(figure)
 
 
@@ -275,25 +404,46 @@ def main():
     parser.add_argument("csv", type=Path, help="Vehicle trajectory CSV produced by the simulator.")
     parser.add_argument("--output", type=Path, default=Path("output", "roundabout-animation.html"))
     parser.add_argument("--mp4-output", type=Path, default=Path("output", "roundabout-animation.mp4"))
-    parser.add_argument("--lane-cells-total", type=int, default=8)
-    parser.add_argument("--ring-cells-total", type=int, default=100)
+    parser.add_argument("--outer-ring-cells", type=int, default=100)
     parser.add_argument("--outer-radius-ratio", type=float, default=1.2)
-    parser.add_argument("--interval-ms", type=int, default=150)
+    parser.add_argument(
+        "--interval-ms",
+        type=int,
+        default=150,
+        help="Delay between rendered frames in milliseconds.",
+    )
+    parser.add_argument(
+        "--frames-per-step",
+        type=int,
+        default=1,
+        help="Frames rendered per CSV step; values above 1 interpolate between snapshots.",
+    )
+    parser.add_argument(
+        "--slowdown",
+        type=int,
+        default=1,
+        help="Repeat every rendered frame this many times to slow playback.",
+    )
+    parser.add_argument(
+        "--no-html",
+        action="store_true",
+        help="Skip HTML generation and write only the MP4 animation.",
+    )
     args = parser.parse_args()
 
-    if args.lane_cells_total < 2:
-        parser.error("--lane-cells-total must be at least 2")
-    if args.ring_cells_total < 8:
-        parser.error("--ring-cells-total must be at least 8")
+    if args.outer_ring_cells < 4:
+        parser.error("--outer-ring-cells must be at least 4")
     if not math.isfinite(args.outer_radius_ratio) or args.outer_radius_ratio <= 1:
         parser.error("--outer-radius-ratio must be greater than 1")
     if args.interval_ms < 1:
         parser.error("--interval-ms must be positive")
+    if args.frames_per_step < 1:
+        parser.error("--frames-per-step must be at least 1")
+    if args.slowdown < 1:
+        parser.error("--slowdown must be at least 1")
 
-    outer_cells = math.floor(
-        args.ring_cells_total * args.outer_radius_ratio / (1 + args.outer_radius_ratio) + 0.5
-    )
-    inner_cells = args.ring_cells_total - outer_cells
+    outer_cells = args.outer_ring_cells
+    inner_cells = math.floor(outer_cells / args.outer_radius_ratio + 0.5)
     if min(inner_cells, outer_cells) < 4:
         parser.error("The ring configuration must leave at least 4 cells in each lane")
 
@@ -303,15 +453,19 @@ def main():
             records_by_step,
             args.output,
             args.mp4_output,
-            args.lane_cells_total,
+            ARM_SEGMENT_CELLS,
             inner_cells,
             outer_cells,
             args.interval_ms,
+            args.frames_per_step,
+            args.slowdown,
+            not args.no_html,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    print(f"HTML animation saved to {args.output.resolve()}")
+    if not args.no_html:
+        print(f"HTML animation saved to {args.output.resolve()}")
     print(f"MP4 animation saved to {args.mp4_output.resolve()}")
 
 

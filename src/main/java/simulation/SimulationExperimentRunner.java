@@ -47,7 +47,6 @@ public final class SimulationExperimentRunner {
         BigDecimal probabilityMaximum = BigDecimal.valueOf(spawnProbabilityMaximum);
         BigDecimal probabilityStep = BigDecimal.valueOf(spawnProbabilityStep);
         long runCount = 0;
-        int approachCells = Math.max(baseConfig.laneCellsTotal(), maximumSpeedMaximum + 1);
 
         try (CsvResultsWriter writer = new CsvResultsWriter(outputPath, true)) {
             for (BigDecimal probability = probabilityMinimum;
@@ -56,7 +55,6 @@ public final class SimulationExperimentRunner {
                 for (int maximumSpeed = maximumSpeedMinimum; ; maximumSpeed += maximumSpeedStep) {
                     for (int threshold = laneChangeThresholdMinimum; ; threshold += laneChangeThresholdStep) {
                         SimulationConfig config = new SimulationConfig(
-                                approachCells,
                                 baseConfig.outerRingCells(),
                                 baseConfig.outerRadiusRatio(),
                                 maximumSpeed,

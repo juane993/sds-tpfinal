@@ -518,8 +518,13 @@ public final class RoundaboutSimulation {
         return lane == Lane.OUTER ? config.outerRingCells() : config.innerRingCells();
     }
 
+    /**
+     * Position of an arm on a ring lane. Positions increase counterclockwise, so the arms are
+     * laid out as N, W, S, E. This makes the outer lane the right-hand lane for right-hand traffic.
+     */
     private int armPosition(int arm, Lane lane) {
-        return (int) ((long) arm * ringLength(lane) / ARM_COUNT);
+        int counterclockwiseArm = (ARM_COUNT - arm) % ARM_COUNT;
+        return (int) ((long) counterclockwiseArm * ringLength(lane) / ARM_COUNT);
     }
 
     private String renderLane(Vehicle[] lane) {
