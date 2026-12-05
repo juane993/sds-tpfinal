@@ -57,7 +57,7 @@ public final class SimulationExperimentRunner {
                     for (int threshold = laneChangeThresholdMinimum; ; threshold += laneChangeThresholdStep) {
                         SimulationConfig config = new SimulationConfig(
                                 approachCells,
-                                baseConfig.ringCellsTotal(),
+                                baseConfig.outerRingCells(),
                                 baseConfig.outerRadiusRatio(),
                                 maximumSpeed,
                                 threshold,

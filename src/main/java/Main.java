@@ -8,7 +8,7 @@ import simulation.SimulationExperimentRunner;
 
 public class Main {
     private static final SimulationConfig DEFAULT_CONFIG =
-            new SimulationConfig(8, 100, 1.2, 3, 12, 0.25, 42);
+            new SimulationConfig(8, 100, 1.2, 5, 12, 0.25, 42);
     private static final int DEFAULT_STEPS = 4000;
     private static final Path DEFAULT_CSV_PATH = Path.of("output", "simulation-results.csv");
     private static final Path DEFAULT_EXPERIMENT_CSV_PATH = Path.of("output", "simulation-experiments.csv");
@@ -76,14 +76,14 @@ public class Main {
         double probabilityMinimum = args.length == 1 ? 0.10 : Double.parseDouble(args[1]);
         double probabilityMaximum = args.length == 1 ? 0.20 : Double.parseDouble(args[2]);
         double probabilityStep = args.length == 1 ? 0.01 : Double.parseDouble(args[3]);
-        int maximumSpeedMinimum = args.length == 1 ? 5 : Integer.parseInt(args[4]);
+        int maximumSpeedMinimum = args.length == 1 ? 1 : Integer.parseInt(args[4]);
         int maximumSpeedMaximum = args.length == 1 ? 10 : Integer.parseInt(args[5]);
         int maximumSpeedStep = args.length == 1 || legacySweepArguments ? 1 : Integer.parseInt(args[6]);
         int thresholdMinimum = args.length == 1
                 ? 1
                 : Integer.parseInt(args[legacySweepArguments ? 6 : 7]);
         int thresholdMaximum = args.length == 1
-                ? 100
+                ? 25
                 : Integer.parseInt(args[legacySweepArguments ? 7 : 8]);
         int thresholdStep = args.length == 1 || legacySweepArguments ? 1 : Integer.parseInt(args[9]);
         int steps = args.length == 1
@@ -117,12 +117,12 @@ public class Main {
 
     private static void printUsage() {
         System.out.println("Two-lane, four-arm roundabout traffic simulation");
-        System.out.println("Usage: java Main [laneCellsTotal ringCellsTotal outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]]");
-        System.out.println("Defaults: 8 100 1.2 3 12 0.25 40 42");
+        System.out.println("Usage: java Main [laneCellsTotal outerRingCells outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]]");
+        System.out.println("Defaults: 8 100 1.2 5 12 0.25 4000 42");
         System.out.println("Sweep: java Main --sweep [spawnMin spawnMax spawnStep maxSpeedMin maxSpeedMax maxSpeedStep thresholdMin thresholdMax thresholdStep steps seed [outputCsv]]");
-        System.out.println("Sweep defaults: 0.10 0.20 0.01 5 10 1 1 100 1 40 42");
+        System.out.println("Sweep defaults: 0.10 0.20 0.01 1 10 1 1 25 1 4000 42");
         System.out.println("laneCellsTotal: cells in each inbound and outbound lane.");
-        System.out.println("ringCellsTotal: total cells across both circular lanes.");
+        System.out.println("outerRingCells: cells in the outer circular lane (100 = 25 per quarter); the inner lane has outerRingCells / outerRadiusRatio cells.");
         System.out.println("outerRadiusRatio: outer circle radius divided by inner circle radius.");
         System.out.println("laneChangeThresholdCells: remaining ring cells before requesting an outer-lane change.");
         System.out.println("spawnProbability: chance of one spawn attempt on each arm per step.");

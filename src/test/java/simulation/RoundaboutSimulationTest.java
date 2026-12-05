@@ -136,7 +136,7 @@ class RoundaboutSimulationTest {
 
     @Test
     void enteringVehicleTakesOuterLaneNearItsExitAndInnerLaneOtherwise() throws ReflectiveOperationException {
-        SimulationConfig config = new SimulationConfig(4, 100, 1.2, 3, 20, 0.0, 42);
+        SimulationConfig config = new SimulationConfig(4, 100, 1.2, 3, 30, 0.0, 42);
         for (int destination : new int[] {1, 2}) {
             RoundaboutSimulation simulation = new RoundaboutSimulation(config);
             Vehicle[][] approaches = vehicleArray(simulation, "approaches");
@@ -146,9 +146,26 @@ class RoundaboutSimulationTest {
 
             VehicleSnapshot snapshot = snapshotFor(simulation, 1);
             assertEquals(SegmentType.RING, snapshot.segment());
-            // Destination 1 is about 13 outer cells away (<= n_ant); destination 2 is about 27 away.
+            // Destination 1 is 25 outer cells away (<= n_ant = 30); destination 2 is 50 away.
             assertEquals(destination == 1 ? Lane.OUTER : Lane.INNER, snapshot.lane());
         }
+    }
+
+    @Test
+    void ringHas100OuterCellsAnd25PerQuarterWithArmsAtQuarterPositions() throws ReflectiveOperationException {
+        SimulationConfig config = new SimulationConfig(8, 100, 1.2, 5, 30, 0.0, 42);
+        assertEquals(100, config.outerRingCells());
+        assertEquals(83, config.innerRingCells()); // round(100 / 1.2)
+
+        // A vehicle arriving from arm 2 (index 2) enters the outer lane at 2 * 100 / 4 = 50
+        // because its exit (arm 3) is 25 cells away, which is within n_ant = 30.
+        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+        vehicleArray(simulation, "approaches")[2][config.laneCellsTotal() - 1] =
+                new Vehicle(1, 2, 3, Lane.OUTER, 1, 0, 0);
+        simulation.step();
+        VehicleSnapshot snapshot = snapshotFor(simulation, 1);
+        assertEquals(Lane.OUTER, snapshot.lane());
+        assertEquals(50, snapshot.position());
     }
 
     @Test

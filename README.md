@@ -14,20 +14,21 @@ mvn package
 java -cp target\classes Main
 ```
 
-The default run uses 8 cells for each approach/exit, 100 cells across the ring,
-maximum speed 3, 40 steps, and seed 42. It writes
+The default run uses 8 cells for each approach/exit, 100 cells in the outer ring
+lane (25 per quarter; the inner lane then has 83), maximum speed 5, 4000 steps, and
+seed 42. It writes
 `output\simulation-results.csv`.
 
 The optional arguments are:
 
 ```text
-laneCellsTotal ringCellsTotal outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]
+laneCellsTotal outerRingCells outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]
 ```
 
 For example:
 
 ```powershell
-java -cp target\classes Main 8 100 1.2 3 12 0.25 40 42 output\simulation-results.csv
+java -cp target\classes Main 8 100 1.2 5 12 0.25 4000 42 output\simulation-results.csv
 ```
 
 ## Parameter sweep
@@ -40,13 +41,26 @@ java -cp target\classes Main --sweep
 ```
 
 By default this runs spawn probabilities from `0.10` through `0.20` in `0.01`
-increments, maximum speeds from `5` through `10`, and anticipation thresholds
-from `1` through `100` cells. This produces 6,600 runs, each using 40 steps and
-seed 42. The approach/exit length is increased to 11 cells for the sweep so
-maximum speed 10 is valid; ring geometry remains unchanged. Thresholds shorter
-than maximum speed and thresholds longer than a ring lane are supported: they
-respectively request a lane change closer to the exit or make the request
-eligible throughout the ring.
+increments, maximum speeds from `1` through `10`, and anticipation thresholds
+from `1` through `25` cells (one quarter of the outer lane). This produces 2,750
+runs, each using at most 4000 steps and seed 42. Every step of every run is
+logged, so a default sweep produces a very large CSV; pass a smaller `steps` or
+narrower ranges for exploratory sweeps. The approach/exit length is
+increased to 11 cells for the sweep so maximum speed 10 is valid; ring geometry
+remains unchanged.
+
+Choosing the ranges for the 25-cells-per-quarter geometry:
+
+- `maximumSpeed` up to 10 keeps a vehicle below half a quarter (12.5 cells) per
+  step, so it cannot jump over a whole arm segment in one step. The classic
+  NaSch value 5 is the single-run default.
+- `n_ant` thresholds shorter than `maximumSpeed` are supported but mostly measure
+  how often vehicles skip over their exit window (`V_min_ant` only starts to apply
+  once the vehicle is inside the window). Thresholds of the inner lap length
+  (83 cells) or more are equivalent: every inner vehicle is then always "near its
+  exit", so there is nothing to gain from sweeping past that.
+- The stationary regime needs thousands of steps (the default is 4000); very short
+  runs only show the transient.
 
 The ranges and run settings can be supplied explicitly:
 
@@ -67,7 +81,7 @@ To create the HTML and MP4 animation, install the Python dependencies and run:
 
 ```powershell
 python -m pip install -r requirements.txt
-python scripts\animate_simulation.py output\simulation-results.csv --lane-cells-total 8 --ring-cells-total 100 --outer-radius-ratio 1.2
+python scripts\animate_simulation.py output\simulation-results.csv --lane-cells-total 8 --outer-ring-cells 100 --outer-radius-ratio 1.2
 ```
 
 The animation defaults to `output\roundabout-animation.html` and
@@ -105,13 +119,15 @@ vehicles. They save `output\sweep-active-vehicles-by-step.png`,
 
 ## Parameters and validation
 
-The ring is split using `outerRadiusRatio`: the outer lane receives the rounded
-fraction `ratio / (1 + ratio)` of `ringCellsTotal`, and the inner lane gets the
-remaining cells. The configuration rejects:
+`outerRingCells` is the number of cells of the outer ring lane (default 100, i.e.
+25 per quarter: an exaggeratedly large roundabout). Both lanes use the same cell
+size, so the inner lane has `round(outerRingCells / outerRadiusRatio)` cells (83
+for ratio 1.2, about 20.75 per quarter). Arm `k` (0..3) sits at cell
+`k * laneCells / 4` of each ring lane, e.g. outer cells 0, 25, 50, 75. The
+configuration rejects:
 
 - Non-finite or `outerRadiusRatio <= 1`.
-- Fewer than 2 cells per approach/exit, fewer than 8 ring cells total, or fewer
-  than 4 cells in either ring lane after splitting.
+- Fewer than 2 cells per approach/exit, or fewer than 4 cells in either ring lane.
 - A negative `maximumSpeed` or one greater than or equal to the shortest lane.
 - A lane-change threshold below 1.
 - A non-finite spawn probability or one outside `[0, 1]`.
@@ -119,6 +135,12 @@ remaining cells. The configuration rejects:
 The seed makes the random sequence reproducible for identical parameters.
 
 ## Vehicle generation and route
+
+Origin-destination structure is deliberately not modelled: every generated vehicle
+draws its destination uniformly at random from the four arms, including its own
+origin arm (a full lap, `O = D`). There is no origin-destination matrix, and no
+extra `gap` parameter: the only following-distance rule is that a vehicle never
+moves into an occupied cell.
 
 At the end of each simulation step, the simulator considers each arm separately:
 

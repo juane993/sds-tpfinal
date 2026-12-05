@@ -2,7 +2,7 @@ package config;
 
 public record SimulationConfig(
         int laneCellsTotal,
-        int ringCellsTotal,
+        int outerRingCells,
         double outerRadiusRatio,
         int maximumSpeed,
         int laneChangeThresholdCells,
@@ -15,13 +15,13 @@ public record SimulationConfig(
 
     public SimulationConfig(
             int laneCellsTotal,
-            int ringCellsTotal,
+            int outerRingCells,
             double outerRadiusRatio,
             int maximumSpeed,
             int laneChangeThresholdCells,
             double spawnProbability,
             long seed) {
-        this(laneCellsTotal, ringCellsTotal, outerRadiusRatio, maximumSpeed, laneChangeThresholdCells,
+        this(laneCellsTotal, outerRingCells, outerRadiusRatio, maximumSpeed, laneChangeThresholdCells,
                 spawnProbability, seed, DEFAULT_MINIMUM_ANTICIPATION_SPEED);
     }
 
@@ -29,18 +29,14 @@ public record SimulationConfig(
         if (laneCellsTotal < 2) {
             throw new IllegalArgumentException("Lane cell count must be at least 2.");
         }
-        if (ringCellsTotal < 8) {
-            throw new IllegalArgumentException("Total ring cells must be at least 8.");
-        }
         if (!Double.isFinite(outerRadiusRatio) || outerRadiusRatio <= 1) {
             throw new IllegalArgumentException("Outer radius ratio must be greater than 1.");
         }
-        int outerCells = calculateOuterRingCells(ringCellsTotal, outerRadiusRatio);
-        int innerCells = ringCellsTotal - outerCells;
-        if (outerCells < 4 || innerCells < 4) {
+        int innerCells = calculateInnerRingCells(outerRingCells, outerRadiusRatio);
+        if (outerRingCells < 4 || innerCells < 4) {
             throw new IllegalArgumentException("Each ring lane must have at least 4 cells.");
         }
-        if (maximumSpeed < 0 || maximumSpeed >= Math.min(laneCellsTotal, Math.min(innerCells, outerCells))) {
+        if (maximumSpeed < 0 || maximumSpeed >= Math.min(laneCellsTotal, Math.min(innerCells, outerRingCells))) {
             throw new IllegalArgumentException(
                     "Maximum speed must be non-negative and smaller than each lane length.");
         }
@@ -53,17 +49,16 @@ public record SimulationConfig(
         }
     }
 
-    public int outerRingCells() {
-        return calculateOuterRingCells(ringCellsTotal, outerRadiusRatio);
-    }
-
+    /**
+     * Cells of the inner ring lane. The cell size is the same in both lanes, so the inner lane has
+     * {@code outerRingCells / outerRadiusRatio} cells (rounded to the nearest integer).
+     */
     public int innerRingCells() {
-        return ringCellsTotal - outerRingCells();
+        return calculateInnerRingCells(outerRingCells, outerRadiusRatio);
     }
 
-    private static int calculateOuterRingCells(int totalCells, double radiusRatio) {
-        double outerFraction = radiusRatio / (1 + radiusRatio);
-        return (int) Math.round(totalCells * outerFraction);
+    private static int calculateInnerRingCells(int outerCells, double radiusRatio) {
+        return (int) Math.round(outerCells / radiusRatio);
     }
 
     private static void validateProbability(double probability) {
