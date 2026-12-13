@@ -1,5 +1,6 @@
 package simulation;
 
+import config.ExperimentConfig;
 import config.SimulationConfig;
 import output.CsvResultsWriter;
 
@@ -8,6 +9,21 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 
 public final class SimulationExperimentRunner {
+
+    public long run(ExperimentConfig experimentConfig) throws IOException {
+        if (experimentConfig == null) {
+            throw new IllegalArgumentException("Experiment config is required.");
+        }
+        return run(
+                experimentConfig.baseConfig(),
+                experimentConfig.spawnProbabilityRangeOrFixed(),
+                experimentConfig.maximumSpeedRangeOrFixed(),
+                experimentConfig.laneChangeThresholdRangeOrFixed(),
+                experimentConfig.minimumAnticipationSpeedRangeOrFixed(),
+                experimentConfig.steps(),
+                experimentConfig.outputCsv());
+    }
+
     public long run(
             SimulationConfig baseConfig,
             double spawnProbabilityMinimum,
@@ -22,115 +38,115 @@ public final class SimulationExperimentRunner {
             int steps,
             long seed,
             Path outputPath) throws IOException {
+        return run(
+                baseConfig,
+                new ExperimentConfig.DoubleRange(spawnProbabilityMinimum, spawnProbabilityMaximum, spawnProbabilityStep),
+                new ExperimentConfig.IntRange(maximumSpeedMinimum, maximumSpeedMaximum, maximumSpeedStep),
+                new ExperimentConfig.IntRange(laneChangeThresholdMinimum, laneChangeThresholdMaximum, laneChangeThresholdStep),
+                new ExperimentConfig.IntRange(
+                        baseConfig.minimumAnticipationSpeed(),
+                        baseConfig.minimumAnticipationSpeed(),
+                        1),
+                steps,
+                seed,
+                outputPath);
+    }
+
+    public long run(
+            SimulationConfig baseConfig,
+            ExperimentConfig.DoubleRange spawnProbabilityRange,
+            ExperimentConfig.IntRange maximumSpeedRange,
+            ExperimentConfig.IntRange laneChangeThresholdRange,
+            ExperimentConfig.IntRange minimumAnticipationSpeedRange,
+            int steps,
+            Path outputPath) throws IOException {
+        if (baseConfig == null) {
+            throw new IllegalArgumentException("Base simulation config is required.");
+        }
+        return run(baseConfig, spawnProbabilityRange, maximumSpeedRange, laneChangeThresholdRange,
+                minimumAnticipationSpeedRange, steps, baseConfig.seed(), outputPath);
+    }
+
+    public long run(
+            SimulationConfig baseConfig,
+            ExperimentConfig.DoubleRange spawnProbabilityRange,
+            ExperimentConfig.IntRange maximumSpeedRange,
+            ExperimentConfig.IntRange laneChangeThresholdRange,
+            ExperimentConfig.IntRange minimumAnticipationSpeedRange,
+            int steps,
+            long seed,
+            Path outputPath) throws IOException {
         if (baseConfig == null) {
             throw new IllegalArgumentException("Base simulation config is required.");
         }
         if (outputPath == null) {
             throw new IllegalArgumentException("Experiment output path is required.");
         }
-        validateRanges(
-                spawnProbabilityMinimum,
-                spawnProbabilityMaximum,
-                spawnProbabilityStep,
-                maximumSpeedMinimum,
-                maximumSpeedMaximum,
-                maximumSpeedStep,
-                laneChangeThresholdMinimum,
-                laneChangeThresholdMaximum,
-                laneChangeThresholdStep,
-                steps);
-        if (maximumSpeedMaximum >= Math.min(baseConfig.innerRingCells(), baseConfig.outerRingCells())) {
+        if (spawnProbabilityRange == null || maximumSpeedRange == null
+                || laneChangeThresholdRange == null || minimumAnticipationSpeedRange == null) {
+            throw new IllegalArgumentException("Sweep ranges are required.");
+        }
+        if (spawnProbabilityRange.min() < 0 || spawnProbabilityRange.max() > 1) {
+            throw new IllegalArgumentException("Spawn probabilities must be in [0, 1].");
+        }
+        if (steps < 0) {
+            throw new IllegalArgumentException("Number of steps must be non-negative.");
+        }
+        if (maximumSpeedRange.max() >= Math.min(baseConfig.innerRingCells(), baseConfig.outerRingCells())) {
             throw new IllegalArgumentException("Maximum speed range must be smaller than each ring lane.");
         }
+        if (laneChangeThresholdRange.min() < 1) {
+            throw new IllegalArgumentException("Lane-change threshold range must be at least 1.");
+        }
+        if (minimumAnticipationSpeedRange.min() < 1) {
+            throw new IllegalArgumentException("Minimum anticipation speed range must be at least 1.");
+        }
 
-        BigDecimal probabilityMinimum = BigDecimal.valueOf(spawnProbabilityMinimum);
-        BigDecimal probabilityMaximum = BigDecimal.valueOf(spawnProbabilityMaximum);
-        BigDecimal probabilityStep = BigDecimal.valueOf(spawnProbabilityStep);
+        BigDecimal probabilityMinimum = BigDecimal.valueOf(spawnProbabilityRange.min());
+        BigDecimal probabilityMaximum = BigDecimal.valueOf(spawnProbabilityRange.max());
+        BigDecimal probabilityStep = BigDecimal.valueOf(spawnProbabilityRange.step());
         long runCount = 0;
 
         try (CsvResultsWriter writer = new CsvResultsWriter(outputPath, true)) {
             for (BigDecimal probability = probabilityMinimum;
                     probability.compareTo(probabilityMaximum) <= 0;
                     probability = probability.add(probabilityStep)) {
-                for (int maximumSpeed = maximumSpeedMinimum; ; maximumSpeed += maximumSpeedStep) {
-                    for (int threshold = laneChangeThresholdMinimum; ; threshold += laneChangeThresholdStep) {
-                        SimulationConfig config = new SimulationConfig(
-                                baseConfig.outerRingCells(),
-                                baseConfig.outerRadiusRatio(),
-                                maximumSpeed,
-                                threshold,
-                                probability.doubleValue(),
-                                seed);
-                        RoundaboutSimulation simulation = new RoundaboutSimulation(config);
-                        writer.writeExperimentSnapshot(simulation, ++runCount, config);
-                        for (int step = 0; step < steps; step++) {
-                            simulation.step();
-                            writer.writeExperimentSnapshot(simulation, runCount, config);
-                            if (simulation.isFrozen()) {
-                                break; // nothing can change anymore; the summary row records the stop step
+                for (int maximumSpeed = maximumSpeedRange.min(); ; maximumSpeed += maximumSpeedRange.step()) {
+                    for (int threshold = laneChangeThresholdRange.min(); ; threshold += laneChangeThresholdRange.step()) {
+                        for (int minimumAnticipationSpeed = minimumAnticipationSpeedRange.min(); ;
+                                minimumAnticipationSpeed += minimumAnticipationSpeedRange.step()) {
+                            SimulationConfig config = new SimulationConfig(
+                                    baseConfig.outerRingCells(),
+                                    baseConfig.outerRadiusRatio(),
+                                    maximumSpeed,
+                                    threshold,
+                                    probability.doubleValue(),
+                                    seed,
+                                    minimumAnticipationSpeed);
+                            RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+                            writer.writeExperimentSnapshot(simulation, ++runCount, config);
+                            for (int step = 0; step < steps; step++) {
+                                simulation.step();
+                                writer.writeExperimentSnapshot(simulation, runCount, config);
+                                if (simulation.isFrozen()) {
+                                    break;
+                                }
+                            }
+                            writer.writeExperimentSummary(simulation, runCount, config);
+                            if (minimumAnticipationSpeed >= minimumAnticipationSpeedRange.max()) {
+                                break;
                             }
                         }
-                        writer.writeExperimentSummary(simulation, runCount, config);
-                        if (threshold >= laneChangeThresholdMaximum) {
+                        if (threshold >= laneChangeThresholdRange.max()) {
                             break;
                         }
                     }
-                    if (maximumSpeed >= maximumSpeedMaximum) {
+                    if (maximumSpeed >= maximumSpeedRange.max()) {
                         break;
                     }
                 }
             }
         }
         return runCount;
-    }
-
-    private static void validateRanges(
-            double probabilityMinimum,
-            double probabilityMaximum,
-            double probabilityStep,
-            int maximumSpeedMinimum,
-            int maximumSpeedMaximum,
-            int maximumSpeedStep,
-            int thresholdMinimum,
-            int thresholdMaximum,
-            int thresholdStep,
-            int steps) {
-        if (!Double.isFinite(probabilityMinimum)
-                || !Double.isFinite(probabilityMaximum)
-                || !Double.isFinite(probabilityStep)
-                || probabilityMinimum < 0
-                || probabilityMaximum > 1
-                || probabilityMinimum > probabilityMaximum
-                || probabilityStep <= 0) {
-            throw new IllegalArgumentException(
-                    "Spawn probabilities must be in [0, 1], ordered, with a positive step.");
-        }
-        BigDecimal probabilitySpan =
-                BigDecimal.valueOf(probabilityMaximum).subtract(BigDecimal.valueOf(probabilityMinimum));
-        if (probabilitySpan.remainder(BigDecimal.valueOf(probabilityStep)).compareTo(BigDecimal.ZERO) != 0) {
-            throw new IllegalArgumentException(
-                    "Spawn probability range must be evenly divisible by its step.");
-        }
-        if (maximumSpeedMinimum < 0
-                || maximumSpeedMinimum > maximumSpeedMaximum
-                || maximumSpeedMaximum == Integer.MAX_VALUE
-                || maximumSpeedStep < 1) {
-            throw new IllegalArgumentException(
-                    "Maximum speed range must be ordered, non-negative, and have a positive step.");
-        }
-        if (((long) maximumSpeedMaximum - maximumSpeedMinimum) % maximumSpeedStep != 0) {
-            throw new IllegalArgumentException("Maximum speed range must be evenly divisible by its step.");
-        }
-        if (thresholdMinimum < 1 || thresholdMinimum > thresholdMaximum || thresholdStep < 1) {
-            throw new IllegalArgumentException(
-                    "Lane-change threshold range must be ordered, at least 1, and have a positive step.");
-        }
-        if (((long) thresholdMaximum - thresholdMinimum) % thresholdStep != 0) {
-            throw new IllegalArgumentException(
-                    "Lane-change threshold range must be evenly divisible by its step.");
-        }
-        if (steps < 0) {
-            throw new IllegalArgumentException("Number of steps must be non-negative.");
-        }
     }
 }

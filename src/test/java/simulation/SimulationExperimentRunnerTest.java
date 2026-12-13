@@ -39,7 +39,7 @@ class SimulationExperimentRunnerTest {
         assertEquals(9, runCount);
         var rows = Files.readAllLines(outputPath);
         assertTrue(rows.getFirst().startsWith(
-                "recordType,runId,spawnProbability,maximumSpeed,laneChangeThresholdCells,step,"));
+                "recordType,runId,spawnProbability,maximumSpeed,laneChangeThresholdCells,minimumAnticipationSpeed,step,"));
         Set<String> runParameters = rows.stream()
                 .skip(1)
                 .filter(row -> row.startsWith("summary,"))
@@ -84,8 +84,8 @@ class SimulationExperimentRunnerTest {
         String summary = Files.readAllLines(outputPath).get(1);
         String[] fields = summary.split(",", -1);
         assertEquals("summary", fields[0]);
-        assertEquals("0", fields[16]);
         assertEquals("0", fields[17]);
+        assertEquals("0", fields[18]);
     }
 
     @Test
@@ -100,7 +100,7 @@ class SimulationExperimentRunnerTest {
         var rows = Files.readAllLines(outputPath);
         String[] summary = rows.getLast().split(",", -1);
         assertEquals("summary", summary[0]);
-        long lastStep = Long.parseLong(summary[5]);
+        long lastStep = Long.parseLong(summary[6]);
         assertTrue(lastStep > 0 && lastStep < 3000, "The run should stop early, but ended at step " + lastStep);
     }
 
@@ -110,5 +110,37 @@ class SimulationExperimentRunnerTest {
                 .laneChangeThresholdCells());
         assertEquals(100, new SimulationConfig(100, 1.2, 10, 100, 0.1, 42)
                 .laneChangeThresholdCells());
+    }
+
+    @Test
+    void runsFromExperimentConfigIncludingMinimumAnticipationSpeedSweep() throws Exception {
+        Path outputPath = temporaryDirectory.resolve("config-sweep.csv");
+        Path configPath = temporaryDirectory.resolve("config.json");
+        Files.writeString(configPath, """
+                {
+                  "mode": "sweep",
+                  "steps": 0,
+                  "seed": 42,
+                  "outputCsv": "%s",
+                  "fixed": { "outerRingCells": 100, "outerRadiusRatio": 1.2 },
+                  "sweep": {
+                    "spawnProbability": 0.0,
+                    "maximumSpeed": 5,
+                    "laneChangeThresholdCells": 1,
+                    "minimumAnticipationSpeed": { "min": 1, "max": 2, "step": 1 }
+                  }
+                }
+                """.formatted(outputPath.toString().replace("\\", "\\\\")));
+
+        config.ExperimentConfig config = config.ExperimentConfig.load(configPath);
+        long runCount = new SimulationExperimentRunner().run(config);
+
+        assertEquals(2, runCount);
+        var rows = Files.readAllLines(outputPath);
+        Set<String> mins = rows.stream().skip(1)
+                .filter(r -> r.startsWith("summary,"))
+                .map(r -> r.split(",", -1)[5])
+                .collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("1", "2"), mins);
     }
 }

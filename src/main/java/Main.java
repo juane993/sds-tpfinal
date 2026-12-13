@@ -1,6 +1,7 @@
 import java.io.IOException;
 import java.nio.file.Path;
 
+import config.ExperimentConfig;
 import config.SimulationConfig;
 import output.CsvResultsWriter;
 import simulation.RoundaboutSimulation;
@@ -16,6 +17,10 @@ public class Main {
     public static void main(String[] args) throws IOException {
         if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
             printUsage();
+            return;
+        }
+        if (hasConfigArg(args)) {
+            runWithConfig(args);
             return;
         }
         if (args.length > 0 && args[0].equals("--sweep")) {
@@ -38,10 +43,62 @@ public class Main {
                         Long.parseLong(args[6]));
         int steps = args.length == 0 ? DEFAULT_STEPS : Integer.parseInt(args[5]);
         Path csvPath = args.length == 8 ? Path.of(args[7]) : DEFAULT_CSV_PATH;
+        runSingle(config, steps, csvPath);
+    }
+
+    private static boolean hasConfigArg(String[] args) {
+        for (String arg : args) {
+            if ("--config".equals(arg) || arg.startsWith("--config=")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void runWithConfig(String[] args) throws IOException {
+        Path configPath = null;
+        boolean forceSweep = false;
+        boolean forceSingle = false;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if ("--config".equals(arg)) {
+                if (i + 1 >= args.length) {
+                    throw new IllegalArgumentException("--config requires a file path.");
+                }
+                configPath = Path.of(args[++i]);
+            } else if (arg.startsWith("--config=")) {
+                configPath = Path.of(arg.substring("--config=".length()));
+            } else if ("--sweep".equals(arg)) {
+                forceSweep = true;
+            } else if ("--single".equals(arg)) {
+                forceSingle = true;
+            } else {
+                printUsage();
+                throw new IllegalArgumentException("Unknown argument for config mode: " + arg);
+            }
+        }
+        if (configPath == null) {
+            throw new IllegalArgumentException("Missing --config <path> argument.");
+        }
+        if (forceSweep && forceSingle) {
+            throw new IllegalArgumentException("Choose only one of --sweep or --single.");
+        }
+
+        ExperimentConfig config = ExperimentConfig.load(configPath);
+        boolean sweep = forceSweep || (!forceSingle && ExperimentConfig.MODE_SWEEP.equals(config.mode()));
+        if (sweep) {
+            long runCount = new SimulationExperimentRunner().run(config);
+            System.out.println("Completed " + runCount + " experiment combinations.");
+            System.out.println("CSV results saved to " + config.outputCsv().toAbsolutePath());
+        } else {
+            runSingle(config.toSimulationConfig(), config.steps(), config.outputCsv());
+        }
+    }
+
+    private static void runSingle(SimulationConfig config, int steps, Path csvPath) throws IOException {
         if (steps < 0) {
             throw new IllegalArgumentException("Number of steps must be non-negative.");
         }
-
         RoundaboutSimulation simulation = new RoundaboutSimulation(config);
         try (CsvResultsWriter csvWriter = new CsvResultsWriter(csvPath)) {
             writeState(simulation, csvWriter);
@@ -118,14 +175,9 @@ public class Main {
         System.out.println("Two-lane, four-arm roundabout traffic simulation");
         System.out.println("Usage: java Main [outerRingCells outerRadiusRatio maxSpeed laneChangeThresholdCells spawnProbability steps seed [outputCsv]]");
         System.out.println("Defaults: 100 1.2 5 12 0.25 4000 42");
+        System.out.println("Config: java Main [--sweep|--single] --config <path.json>");
         System.out.println("Sweep: java Main --sweep [spawnMin spawnMax spawnStep maxSpeedMin maxSpeedMax maxSpeedStep thresholdMin thresholdMax thresholdStep steps seed [outputCsv]]");
         System.out.println("Sweep defaults: 0.10 0.20 0.01 1 10 1 1 25 1 4000 42");
-        System.out.println("outerRingCells: #cells in the outer circular lane (100 = 25 per quarter); the inner lane has round(outerRingCells / outerRadiusRatio) cells.");
-        System.out.println("Approach and exit lanes have a fixed length of 8 cells.");
-        System.out.println("outerRadiusRatio: outer circle radius divided by inner circle radius.");
-        System.out.println("laneChangeThresholdCells: remaining ring cells before requesting an outer-lane change.");
-        System.out.println("spawnProbability: chance of one spawn attempt on each arm per step.");
-        System.out.println("outputCsv: optional file path; defaults to output/simulation-results.csv.");
-        System.out.println("Sweep output includes run parameters on summary and vehicle snapshot rows.");
+        System.out.println("Config JSON supports fixed/sweep parameters (missing values use defaults), including minimumAnticipationSpeed.");
     }
 }

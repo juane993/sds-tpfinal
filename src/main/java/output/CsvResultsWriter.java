@@ -33,8 +33,8 @@ public final class CsvResultsWriter implements Closeable {
         this.includeExperimentParameters = includeExperimentParameters;
         if (includeExperimentParameters) {
             writeRow("recordType", "runId", "spawnProbability", "maximumSpeed", "laneChangeThresholdCells",
-                    "step", "vehicleId", "segment", "arm", "lane", "position", "velocity",
-                    "distanceTravelledCells", "origin", "destination", "completed", "totalSpawned",
+                    "minimumAnticipationSpeed", "step", "vehicleId", "segment", "arm", "lane", "position",
+                    "velocity", "distanceTravelledCells", "origin", "destination", "completed", "totalSpawned",
                     "totalCompleted");
         } else {
             writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity",
@@ -75,6 +75,7 @@ public final class CsvResultsWriter implements Closeable {
                         Double.toString(config.spawnProbability()),
                         Integer.toString(config.maximumSpeed()),
                         Integer.toString(config.laneChangeThresholdCells()),
+                        Integer.toString(config.minimumAnticipationSpeed()),
                         Long.toString(snapshot.step()),
                         Long.toString(snapshot.vehicleId()),
                         segmentName(snapshot.segment()),
@@ -121,6 +122,7 @@ public final class CsvResultsWriter implements Closeable {
                 Double.toString(config.spawnProbability()),
                 Integer.toString(config.maximumSpeed()),
                 Integer.toString(config.laneChangeThresholdCells()),
+                Integer.toString(config.minimumAnticipationSpeed()),
                 Long.toString(simulation.getTimeStep()),
                 "",
                 "",

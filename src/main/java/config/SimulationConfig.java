@@ -60,7 +60,7 @@ public record SimulationConfig(
         return APPROACH_EXIT_CELLS;
     }
 
-    private static int calculateInnerRingCells(int outerCells, double radiusRatio) {
+    public static int calculateInnerRingCells(int outerCells, double radiusRatio) {
         return (int) Math.round(outerCells / radiusRatio);
     }
 

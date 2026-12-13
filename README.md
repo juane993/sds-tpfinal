@@ -139,6 +139,19 @@ vehicles. They save `output\sweep-active-vehicles-by-step.png`,
 `output\sweep-exited-vehicle-distances.png` by default. The `--output`,
 `--timeline-output`, and `--distance-output` options can select other paths.
 
+To plot active vehicles (`N`) over time with one curve per run in a single
+graph, choose the swept parameter with `--parameter`:
+
+```powershell
+python scripts\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter spawnProbability
+python scripts\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter vmax
+```
+
+The parameter can be a column name or a short alias (`pgen`, `vmax`, `n_ant`,
+`vmin`). The script saves `output\sweep-cars-in-simulation-<parameter>.png` by
+default. For multi-dimensional sweeps, each curve label also includes the other
+parameters that vary so the runs stay distinguishable.
+
 ## Parameters and validation
 
 `outerRingCells` (`#cells`) is the number of cells of the outer ring lane only
