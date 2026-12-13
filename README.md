@@ -143,14 +143,29 @@ To plot active vehicles (`N`) over time with one curve per run in a single
 graph, choose the swept parameter with `--parameter`:
 
 ```powershell
-python scripts\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter spawnProbability
-python scripts\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter vmax
+python scripts\new\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter spawnProbability
+python scripts\new\plot_cars_in_simulation.py output\simulation-experiments.csv --parameter vmax
 ```
 
 The parameter can be a column name or a short alias (`pgen`, `vmax`, `n_ant`,
 `vmin`). The script saves `output\sweep-cars-in-simulation-<parameter>.png` by
 default. For multi-dimensional sweeps, each curve label also includes the other
 parameters that vary so the runs stay distinguishable.
+
+To split a multi-dimensional sweep into one graph per parameter combination,
+use `--curves` with the parameter that should be drawn as the curves. Every
+other varying parameter creates a separate graph:
+
+```powershell
+python scripts\new\plot_cars_in_simulation.py output\simulation-experiments.csv --curves vmax
+```
+
+For the sweep above this produces one graph per `(spawnProbability, n_ant)`
+combination, with one curve per `maximumSpeed` in each graph. Graphs are saved
+to `output\cars-in-simulation\` by default, with names such as
+`pgen-0.1_n_ant-1.png`. Use `--output-dir` to choose another folder,
+`--facet-by` to restrict which parameters create separate graphs, and
+`--share-y` to use the same Y range in every graph.
 
 ## Parameters and validation
 
