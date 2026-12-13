@@ -77,6 +77,48 @@ still accepted and uses `1` for each. Sweep results are written to
 every combination (including runs with no spawned cars) plus vehicle snapshot
 rows; the first columns identify the run and its parameters.
 
+### JSON experiment config
+
+Sweeps can also be described in a JSON file:
+
+```json
+{
+  "mode": "sweep",
+  "outputCsv": "output/simulation-experiments.csv",
+  "steps": 4000,
+  "seed": 42,
+  "repetitions": 10,
+  "sweep": {
+    "spawnProbability": { "min": 0.10, "max": 0.40, "step": 0.10 },
+    "maximumSpeed": { "min": 5, "max": 10, "step": 1 },
+    "laneChangeThresholdCells": { "min": 1, "max": 101, "step": 10 }
+  }
+}
+```
+
+Run it with:
+
+```powershell
+java -cp target\classes Main --sweep --config config\experiment.json
+```
+
+`repetitions` defaults to `1` and runs every sweep combination that many times.
+Set `seed` to an integer for reproducible paired runs: repetition `r` uses
+`seed + (r - 1)`, so all configurations share the same seed set. Set
+`"seed": "random"` (or `null`) to draw a fresh random seed for every run.
+Repetitions are only supported in sweep mode.
+
+Each run gets a unique `runId`; all repetitions of the same parameter
+combination share a `configurationId`. The sweep CSV ends with three extra
+columns, filled only on summary rows:
+
+- `configurationId`: parameter-combination index
+- `repetition`: repetition number, starting at `1`
+- `seed`: actual seed used by that repetition
+
+Snapshot rows leave those columns empty and are linked to their metadata
+through `runId`.
+
 To create the HTML and MP4 animation, install the Python dependencies and run:
 
 ```powershell
@@ -166,6 +208,26 @@ to `output\cars-in-simulation\` by default, with names such as
 `pgen-0.1_n_ant-1.png`. Use `--output-dir` to choose another folder,
 `--facet-by` to restrict which parameters create separate graphs, and
 `--share-y` to use the same Y range in every graph.
+
+To plot the stationary mean number of active vehicles (`<N>`) against a swept
+parameter, use `plot_mean_cars_vs_parameter.py`. Each configuration becomes one
+point: the mean across repetitions of the per-run time average of `N(t)`,
+counting only steps strictly greater than `--warmup` (800 by default). Steps
+without vehicle rows count as `N(t) = 0`, and runs that end at or before the
+warmup are ignored. A configuration with no post-warmup samples is reported and
+omitted from the graph.
+
+```powershell
+python scripts\new\plot_mean_cars_vs_parameter.py output_new\simulation-experiments-iter.csv --parameter pgen --curves vmax --facet-by n_ant --warmup 800
+```
+
+This draws one graph per `n_ant` value, one curve per `vmax`, and one point per
+`pgen`. Graphs are saved to `output\mean-cars-vs-pgen\` by default, with names
+such as `n_ant-21.png`. Use `--output` for a single graph, `--output-dir` to
+choose the folder, and `--share-y` for a common Y range. Repetition metadata
+(`configurationId` and `repetition`) is used to average repetitions with equal
+weight; older CSVs without those columns are still supported by grouping runs
+whose parameters match.
 
 ## Parameters and validation
 
@@ -324,8 +386,8 @@ reports this state after each `step()`. It is true when all of the following hol
 
 The dynamics are deterministic apart from spawning, so a frozen state never changes
 again. `Main` (single run) and the sweep stop that run as soon as it is frozen
-instead of simulating the remaining steps. There is no CSV schema change: the sweep
-summary row's `step` column holds the last simulated step, so a run with
+instead of simulating the remaining steps. Early stopping does not change how the
+summary is recorded: its `step` column holds the last simulated step, so a run with
 `step < requested steps` ended frozen, and its last snapshot is the state that
 persists for the rest of the time. When averaging cars present over time in the
 analysis, extend the final state to the requested number of steps (and do not

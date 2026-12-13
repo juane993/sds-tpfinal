@@ -7,8 +7,10 @@ import output.CsvResultsWriter;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 
 public final class SimulationExperimentRunner {
+    private static final SecureRandom RANDOM_SEEDS = new SecureRandom();
 
     public long run(ExperimentConfig experimentConfig) throws IOException {
         if (experimentConfig == null) {
@@ -21,6 +23,9 @@ public final class SimulationExperimentRunner {
                 experimentConfig.laneChangeThresholdRangeOrFixed(),
                 experimentConfig.minimumAnticipationSpeedRangeOrFixed(),
                 experimentConfig.steps(),
+                experimentConfig.seed(),
+                experimentConfig.randomSeed(),
+                experimentConfig.repetitions(),
                 experimentConfig.outputCsv());
     }
 
@@ -76,6 +81,52 @@ public final class SimulationExperimentRunner {
             int steps,
             long seed,
             Path outputPath) throws IOException {
+        return run(
+                baseConfig,
+                spawnProbabilityRange,
+                maximumSpeedRange,
+                laneChangeThresholdRange,
+                minimumAnticipationSpeedRange,
+                steps,
+                seed,
+                1,
+                outputPath);
+    }
+
+    public long run(
+            SimulationConfig baseConfig,
+            ExperimentConfig.DoubleRange spawnProbabilityRange,
+            ExperimentConfig.IntRange maximumSpeedRange,
+            ExperimentConfig.IntRange laneChangeThresholdRange,
+            ExperimentConfig.IntRange minimumAnticipationSpeedRange,
+            int steps,
+            long seed,
+            int repetitions,
+            Path outputPath) throws IOException {
+        return run(
+                baseConfig,
+                spawnProbabilityRange,
+                maximumSpeedRange,
+                laneChangeThresholdRange,
+                minimumAnticipationSpeedRange,
+                steps,
+                seed,
+                false,
+                repetitions,
+                outputPath);
+    }
+
+    public long run(
+            SimulationConfig baseConfig,
+            ExperimentConfig.DoubleRange spawnProbabilityRange,
+            ExperimentConfig.IntRange maximumSpeedRange,
+            ExperimentConfig.IntRange laneChangeThresholdRange,
+            ExperimentConfig.IntRange minimumAnticipationSpeedRange,
+            int steps,
+            long seed,
+            boolean randomSeed,
+            int repetitions,
+            Path outputPath) throws IOException {
         if (baseConfig == null) {
             throw new IllegalArgumentException("Base simulation config is required.");
         }
@@ -92,6 +143,9 @@ public final class SimulationExperimentRunner {
         if (steps < 0) {
             throw new IllegalArgumentException("Number of steps must be non-negative.");
         }
+        if (repetitions < 1) {
+            throw new IllegalArgumentException("Number of repetitions must be at least 1.");
+        }
         if (maximumSpeedRange.max() >= Math.min(baseConfig.innerRingCells(), baseConfig.outerRingCells())) {
             throw new IllegalArgumentException("Maximum speed range must be smaller than each ring lane.");
         }
@@ -106,6 +160,7 @@ public final class SimulationExperimentRunner {
         BigDecimal probabilityMaximum = BigDecimal.valueOf(spawnProbabilityRange.max());
         BigDecimal probabilityStep = BigDecimal.valueOf(spawnProbabilityRange.step());
         long runCount = 0;
+        long configurationId = 0;
 
         try (CsvResultsWriter writer = new CsvResultsWriter(outputPath, true)) {
             for (BigDecimal probability = probabilityMinimum;
@@ -115,24 +170,30 @@ public final class SimulationExperimentRunner {
                     for (int threshold = laneChangeThresholdRange.min(); ; threshold += laneChangeThresholdRange.step()) {
                         for (int minimumAnticipationSpeed = minimumAnticipationSpeedRange.min(); ;
                                 minimumAnticipationSpeed += minimumAnticipationSpeedRange.step()) {
-                            SimulationConfig config = new SimulationConfig(
-                                    baseConfig.outerRingCells(),
-                                    baseConfig.outerRadiusRatio(),
-                                    maximumSpeed,
-                                    threshold,
-                                    probability.doubleValue(),
-                                    seed,
-                                    minimumAnticipationSpeed);
-                            RoundaboutSimulation simulation = new RoundaboutSimulation(config);
-                            writer.writeExperimentSnapshot(simulation, ++runCount, config);
-                            for (int step = 0; step < steps; step++) {
-                                simulation.step();
-                                writer.writeExperimentSnapshot(simulation, runCount, config);
-                                if (simulation.isFrozen()) {
-                                    break;
+                            configurationId++;
+                            for (int repetition = 1; repetition <= repetitions; repetition++) {
+                                long runSeed = randomSeed ? RANDOM_SEEDS.nextLong() : seed + (repetition - 1L);
+                                SimulationConfig config = new SimulationConfig(
+                                        baseConfig.outerRingCells(),
+                                        baseConfig.outerRadiusRatio(),
+                                        maximumSpeed,
+                                        threshold,
+                                        probability.doubleValue(),
+                                        runSeed,
+                                        minimumAnticipationSpeed);
+                                RoundaboutSimulation simulation = new RoundaboutSimulation(config);
+                                long runId = ++runCount;
+                                writer.writeExperimentSnapshot(simulation, runId, config);
+                                for (int step = 0; step < steps; step++) {
+                                    simulation.step();
+                                    writer.writeExperimentSnapshot(simulation, runId, config);
+                                    if (simulation.isFrozen()) {
+                                        break;
+                                    }
                                 }
+                                writer.writeExperimentSummary(
+                                        simulation, runId, configurationId, repetition, config);
                             }
-                            writer.writeExperimentSummary(simulation, runCount, config);
                             if (minimumAnticipationSpeed >= minimumAnticipationSpeedRange.max()) {
                                 break;
                             }

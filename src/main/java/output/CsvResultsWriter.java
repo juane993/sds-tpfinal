@@ -35,7 +35,7 @@ public final class CsvResultsWriter implements Closeable {
             writeRow("recordType", "runId", "spawnProbability", "maximumSpeed", "laneChangeThresholdCells",
                     "minimumAnticipationSpeed", "step", "vehicleId", "segment", "arm", "lane", "position",
                     "velocity", "distanceTravelledCells", "origin", "destination", "completed", "totalSpawned",
-                    "totalCompleted");
+                    "totalCompleted", "configurationId", "repetition", "seed");
         } else {
             writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity",
                     "distanceTravelledCells", "origin", "destination", "completed");
@@ -88,6 +88,9 @@ public final class CsvResultsWriter implements Closeable {
                         ARM_NAMES[snapshot.destination()],
                         Boolean.toString(snapshot.completed()),
                         "",
+                        "",
+                        "",
+                        "",
                         "");
             } else {
                 writeRow(
@@ -109,6 +112,8 @@ public final class CsvResultsWriter implements Closeable {
     public void writeExperimentSummary(
             RoundaboutSimulation simulation,
             long runId,
+            long configurationId,
+            int repetition,
             SimulationConfig config) throws IOException {
         if (!includeExperimentParameters) {
             throw new IllegalStateException("Experiment parameters were not enabled for this CSV writer.");
@@ -135,7 +140,10 @@ public final class CsvResultsWriter implements Closeable {
                 "",
                 "",
                 Long.toString(simulation.getTotalSpawned()),
-                Long.toString(simulation.getTotalCompleted()));
+                Long.toString(simulation.getTotalCompleted()),
+                Long.toString(configurationId),
+                Integer.toString(repetition),
+                Long.toString(config.seed()));
     }
 
     @Override

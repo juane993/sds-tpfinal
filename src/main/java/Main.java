@@ -88,10 +88,16 @@ public class Main {
         boolean sweep = forceSweep || (!forceSingle && ExperimentConfig.MODE_SWEEP.equals(config.mode()));
         if (sweep) {
             long runCount = new SimulationExperimentRunner().run(config);
-            System.out.println("Completed " + runCount + " experiment combinations.");
+            String repetitions = config.repetitions() > 1
+                    ? " (" + config.repetitions() + " repetitions per configuration)"
+                    : "";
+            System.out.println("Completed " + runCount + " experiment runs" + repetitions + ".");
             System.out.println("CSV results saved to " + config.outputCsv().toAbsolutePath());
         } else {
-            runSingle(config.toSimulationConfig(), config.steps(), config.outputCsv());
+            SimulationConfig simulationConfig = config.randomSeed()
+                    ? config.toSimulationConfig(new java.security.SecureRandom().nextLong())
+                    : config.toSimulationConfig();
+            runSingle(simulationConfig, config.steps(), config.outputCsv());
         }
     }
 
@@ -167,7 +173,7 @@ public class Main {
                 steps,
                 seed,
                 csvPath);
-        System.out.println("Completed " + runCount + " experiment combinations.");
+        System.out.println("Completed " + runCount + " experiment runs.");
         System.out.println("CSV results saved to " + csvPath.toAbsolutePath());
     }
 
@@ -179,5 +185,6 @@ public class Main {
         System.out.println("Sweep: java Main --sweep [spawnMin spawnMax spawnStep maxSpeedMin maxSpeedMax maxSpeedStep thresholdMin thresholdMax thresholdStep steps seed [outputCsv]]");
         System.out.println("Sweep defaults: 0.10 0.20 0.01 1 10 1 1 25 1 4000 42");
         System.out.println("Config JSON supports fixed/sweep parameters (missing values use defaults), including minimumAnticipationSpeed.");
+        System.out.println("Config JSON supports repetitions (default 1) and seed as an integer or \"random\" (fresh seed per run).");
     }
 }

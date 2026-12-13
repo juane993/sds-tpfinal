@@ -1,5 +1,6 @@
 package simulation;
 
+import config.ExperimentConfig;
 import config.SimulationConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,6 +41,7 @@ class SimulationExperimentRunnerTest {
         var rows = Files.readAllLines(outputPath);
         assertTrue(rows.getFirst().startsWith(
                 "recordType,runId,spawnProbability,maximumSpeed,laneChangeThresholdCells,minimumAnticipationSpeed,step,"));
+        assertTrue(rows.getFirst().endsWith(",configurationId,repetition,seed"));
         Set<String> runParameters = rows.stream()
                 .skip(1)
                 .filter(row -> row.startsWith("summary,"))
@@ -132,7 +134,7 @@ class SimulationExperimentRunnerTest {
                 }
                 """.formatted(outputPath.toString().replace("\\", "\\\\")));
 
-        config.ExperimentConfig config = config.ExperimentConfig.load(configPath);
+        ExperimentConfig config = ExperimentConfig.load(configPath);
         long runCount = new SimulationExperimentRunner().run(config);
 
         assertEquals(2, runCount);
@@ -142,5 +144,46 @@ class SimulationExperimentRunnerTest {
                 .map(r -> r.split(",", -1)[5])
                 .collect(java.util.stream.Collectors.toSet());
         assertEquals(Set.of("1", "2"), mins);
+    }
+
+    @Test
+    void runsEachConfigurationWithRequestedRepetitionsAndSeeds() throws Exception {
+        Path outputPath = temporaryDirectory.resolve("repetitions.csv");
+        Path configPath = temporaryDirectory.resolve("repetitions.json");
+        Files.writeString(configPath, """
+                {
+                  "mode": "sweep",
+                  "steps": 0,
+                  "seed": 42,
+                  "repetitions": 3,
+                  "outputCsv": "%s",
+                  "sweep": {
+                    "spawnProbability": { "min": 0.0, "max": 0.1, "step": 0.1 },
+                    "maximumSpeed": 5,
+                    "laneChangeThresholdCells": 1,
+                    "minimumAnticipationSpeed": 1
+                  }
+                }
+                """.formatted(outputPath.toString().replace("\\", "\\\\")));
+
+        ExperimentConfig config = ExperimentConfig.load(configPath);
+        long runCount = new SimulationExperimentRunner().run(config);
+
+        assertEquals(6, runCount);
+        var summaries = Files.readAllLines(outputPath).stream()
+                .filter(row -> row.startsWith("summary,"))
+                .toList();
+        assertEquals(6, summaries.size());
+
+        String[] expectedConfigurationIds = {"1", "1", "1", "2", "2", "2"};
+        String[] expectedRepetitions = {"1", "2", "3", "1", "2", "3"};
+        String[] expectedSeeds = {"42", "43", "44", "42", "43", "44"};
+        for (int index = 0; index < summaries.size(); index++) {
+            String[] fields = summaries.get(index).split(",", -1);
+            assertEquals(Integer.toString(index + 1), fields[1]);
+            assertEquals(expectedConfigurationIds[index], fields[19]);
+            assertEquals(expectedRepetitions[index], fields[20]);
+            assertEquals(expectedSeeds[index], fields[21]);
+        }
     }
 }

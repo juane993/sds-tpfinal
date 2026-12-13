@@ -84,17 +84,58 @@ def format_parameter_value(value):
     return str(value)
 
 
+def parameter_value_label(parameter, value):
+    return f"{display_name(parameter)}={format_parameter_value(value)}"
+
+
 def curve_label(run, data):
-    selected = data["parameter"]
-    parts = [f"{display_name(selected)}={format_parameter_value(run['params'][selected])}"]
-    for parameter in data["varying_parameters"]:
-        if parameter == selected:
+    return curve_label_for(run, data["parameter"], data["varying_parameters"])
+
+
+def curve_label_for(run, parameter, extra_parameters=()):
+    parts = [parameter_value_label(parameter, run["params"][parameter])]
+    for extra_parameter in extra_parameters:
+        if extra_parameter == parameter:
             continue
-        parts.append(f"{display_name(parameter)}={format_parameter_value(run['params'][parameter])}")
+        parts.append(parameter_value_label(extra_parameter, run["params"][extra_parameter]))
     return ", ".join(parts)
 
 
-def load_sweep_runs(csv_path, parameter):
+def parameters_label(params, parameters):
+    return ", ".join(parameter_value_label(parameter, params[parameter]) for parameter in parameters)
+
+
+def parameters_slug(params, parameters):
+    if not parameters:
+        return "all-runs"
+    return "_".join(
+        f"{display_name(parameter)}-{_slug_value(format_parameter_value(params[parameter]))}"
+        for parameter in parameters
+    )
+
+
+def group_runs_by_parameters(runs, parameters):
+    groups = {}
+    for run in runs:
+        key = tuple(run["params"][parameter] for parameter in parameters)
+        groups.setdefault(key, []).append(run)
+    return [
+        (dict(zip(parameters, key)), groups[key])
+        for key in sorted(groups)
+    ]
+
+
+def _slug_value(value):
+    return "".join(character if character.isalnum() or character in "._-" else "_" for character in value)
+
+
+def load_sweep_runs(csv_path, parameter, minimum_step=0):
+    """Load a sweep CSV into per-run N(t) curves.
+
+    All snapshot rows are counted into ``active_by_step`` so runs that freeze at
+    or before ``minimum_step`` can use their last active count. ``minimum_step``
+    is still accepted for API compatibility.
+    """
     runs = {}
 
     def get_run(run_id):
@@ -105,8 +146,13 @@ def load_sweep_runs(csv_path, parameter):
                 "steps": -1,
                 "params": {},
                 "active_by_step": Counter(),
-                "active_vehicle_keys": set(),
+                "last_active_step": -1,
+                "active_vehicle_ids_for_step": set(),
                 "maximum_snapshot_step": -1,
+                "configuration_id": None,
+                "repetition": None,
+                "seed": None,
+                "configuration_key": None,
             }
         return runs[run_id]
 
@@ -150,30 +196,44 @@ def load_sweep_runs(csv_path, parameter):
                     run["has_summary"] = True
                     run["steps"] = steps
                     run["params"] = params
+                    run["configuration_id"] = _parse_optional_int(
+                        row.get("configurationId"), "configurationId")
+                    run["repetition"] = _parse_optional_int(row.get("repetition"), "repetition")
+                    run["seed"] = _parse_optional_int(row.get("seed"), "seed")
+                    if run["configuration_id"] is not None and run["configuration_id"] < 1:
+                        raise ValueError("configurationId must be positive")
+                    if run["repetition"] is not None and run["repetition"] < 1:
+                        raise ValueError("repetition must be positive")
                     continue
 
                 if record_type != "snapshot":
                     raise ValueError(f"unknown record type {record_type!r}")
 
                 step = int(row["step"])
-                vehicle_id = int(row["vehicleId"])
-                completed_value = row["completed"].strip().lower()
-                if step < 0 or vehicle_id < 0:
-                    raise ValueError("step and vehicle ID must be non-negative")
-                if completed_value not in {"true", "false"}:
-                    raise ValueError("completed must be true or false")
+                if step < 0:
+                    raise ValueError("step must be non-negative")
 
                 run = get_run(run_id)
                 run["maximum_snapshot_step"] = max(run["maximum_snapshot_step"], step)
+
+                vehicle_id = int(row["vehicleId"])
+                completed_value = row["completed"].strip().lower()
+                if vehicle_id < 0:
+                    raise ValueError("vehicle ID must be non-negative")
+                if completed_value not in {"true", "false"}:
+                    raise ValueError("completed must be true or false")
+
                 if completed_value == "true":
                     if row["segment"].strip().lower() != "exit":
                         raise ValueError("completed vehicle is not on an exit")
                     continue
 
-                vehicle_key = (step, vehicle_id)
-                if vehicle_key in run["active_vehicle_keys"]:
+                if run["last_active_step"] != step:
+                    run["last_active_step"] = step
+                    run["active_vehicle_ids_for_step"] = set()
+                if vehicle_id in run["active_vehicle_ids_for_step"]:
                     raise ValueError("duplicate active vehicle for this run and step")
-                run["active_vehicle_keys"].add(vehicle_key)
+                run["active_vehicle_ids_for_step"].add(vehicle_id)
                 run["active_by_step"][step] += 1
             except (AttributeError, TypeError, ValueError) as error:
                 raise ValueError(f"Invalid experiment record on CSV line {line_number}: {error}.") from error
@@ -189,6 +249,34 @@ def load_sweep_runs(csv_path, parameter):
             )
         if selected not in run["params"]:
             raise ValueError(f"Run {run['run_id']} does not define {selected}.")
+
+    configurations = {}
+    for run in runs.values():
+        if run["configuration_id"] is not None:
+            run["configuration_key"] = ("id", run["configuration_id"])
+        else:
+            run["configuration_key"] = (
+                "params",
+                tuple((name, run["params"][name]) for name in available_parameters),
+            )
+        configurations.setdefault(run["configuration_key"], []).append(run)
+
+    for runs_in_configuration in configurations.values():
+        reference = runs_in_configuration[0]
+        for run in runs_in_configuration[1:]:
+            if run["params"] != reference["params"]:
+                raise ValueError(
+                    f"Runs {reference['run_id']} and {run['run_id']} belong to the same "
+                    "configuration but define different parameters."
+                )
+        repetitions = [
+            run["repetition"] for run in runs_in_configuration
+            if run["repetition"] is not None
+        ]
+        if len(repetitions) != len(set(repetitions)):
+            raise ValueError(
+                f"Configuration {reference['configuration_id']} has duplicate repetitions."
+            )
 
     selected_values = {run["params"][selected] for run in runs.values()}
     if len(runs) > 1 and len(selected_values) == 1:
@@ -214,10 +302,18 @@ def load_sweep_runs(csv_path, parameter):
             run["run_id"],
         ),
     )
+    simulation_end = max(run["steps"] for run in runs.values())
+    if minimum_step > 0 and simulation_end <= minimum_step:
+        raise ValueError(
+            f"No run ends after warmup step {minimum_step} "
+            f"(maximum run end is step {simulation_end})."
+        )
+
     return {
         "parameter": selected,
         "parameter_columns": available_parameters,
         "varying_parameters": varying_parameters,
+        "simulation_end": simulation_end,
         "runs": ordered_runs,
     }
 
@@ -230,3 +326,85 @@ def _parse_number(raw_value):
     if value.is_integer() and "." not in text and "e" not in text.lower():
         return int(value)
     return value
+
+
+def _parse_optional_int(raw_value, field):
+    if raw_value is None:
+        return None
+    text = raw_value.strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError as error:
+        raise ValueError(f"{field} must be an integer") from error
+
+
+def stationary_mean(run, minimum_step, simulation_end):
+    """Time-average N(t) over the post-warmup window.
+
+    If the run ends after ``minimum_step``, average its real ``N(t)`` over
+    ``minimum_step < t <= run_end`` (existing behavior).
+
+    If the run froze at or before ``minimum_step``, carry its final active
+    count forward to ``simulation_end`` so the run is not excluded. The mean is
+    that constant count.
+    """
+    if simulation_end <= minimum_step:
+        raise ValueError("Simulation end must be greater than the warmup step.")
+
+    run_end = run["steps"]
+    if run_end <= minimum_step:
+        return float(run["active_by_step"].get(run_end, 0))
+
+    span = run_end - minimum_step
+    total = sum(
+        count
+        for step, count in run["active_by_step"].items()
+        if minimum_step < step <= run_end
+    )
+    return total / span
+
+
+def aggregate_stationary_means(runs, minimum_step, simulation_end):
+    """Average per-run stationary means inside each configuration.
+
+    Returns ``(points, extended_runs)``. Each point is a dict with ``params``,
+    ``value``, ``std`` (sample SD, ``None`` when only one sample is usable),
+    and ``samples``. Runs that froze at or before ``minimum_step`` are extended
+    to ``simulation_end`` using their last active count.
+    """
+    groups = {}
+    for run in runs:
+        groups.setdefault(run["configuration_key"], []).append(run)
+
+    points = []
+    extended_runs = 0
+    for grouped_runs in groups.values():
+        reference = grouped_runs[0]["params"]
+        means = []
+        for run in grouped_runs:
+            if run["params"] != reference:
+                raise ValueError("Runs in one configuration define different parameters.")
+            if run["steps"] <= minimum_step:
+                extended_runs += 1
+            means.append(stationary_mean(run, minimum_step, simulation_end))
+        if not means:
+            continue
+
+        value = sum(means) / len(means)
+        if len(means) > 1:
+            variance = sum((mean - value) ** 2 for mean in means) / (len(means) - 1)
+            std = math.sqrt(variance)
+        else:
+            std = None
+
+        points.append(
+            {
+                "params": dict(reference),
+                "value": value,
+                "std": std,
+                "samples": len(means),
+            }
+        )
+    return points, extended_runs

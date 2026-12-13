@@ -26,11 +26,13 @@ public final class ExperimentConfig {
     public static final double DEFAULT_SPAWN_PROBABILITY = 0.25;
     public static final int DEFAULT_MINIMUM_ANTICIPATION_SPEED = SimulationConfig.DEFAULT_MINIMUM_ANTICIPATION_SPEED;
     public static final long DEFAULT_SEED = 42L;
+    public static final int DEFAULT_REPETITIONS = 1;
     public static final int DEFAULT_STEPS = 4000;
     public static final Path DEFAULT_SINGLE_OUTPUT = Path.of("output", "simulation-results.csv");
     public static final Path DEFAULT_SWEEP_OUTPUT = Path.of("output", "simulation-experiments.csv");
 
-    private static final Set<String> ROOT_KEYS = Set.of("mode", "outputCsv", "steps", "seed", "fixed", "sweep");
+    private static final Set<String> ROOT_KEYS = Set.of(
+            "mode", "outputCsv", "steps", "seed", "repetitions", "fixed", "sweep");
     private static final Set<String> PARAMETER_KEYS = Set.of(
             "outerRingCells",
             "outerRadiusRatio",
@@ -46,6 +48,8 @@ public final class ExperimentConfig {
     private final Path outputCsv;
     private final int steps;
     private final long seed;
+    private final boolean randomSeed;
+    private final int repetitions;
     private final int outerRingCells;
     private final double outerRadiusRatio;
     private final int maximumSpeed;
@@ -62,6 +66,8 @@ public final class ExperimentConfig {
             Path outputCsv,
             int steps,
             long seed,
+            boolean randomSeed,
+            int repetitions,
             int outerRingCells,
             double outerRadiusRatio,
             int maximumSpeed,
@@ -76,6 +82,8 @@ public final class ExperimentConfig {
         this.outputCsv = outputCsv;
         this.steps = steps;
         this.seed = seed;
+        this.randomSeed = randomSeed;
+        this.repetitions = repetitions;
         this.outerRingCells = outerRingCells;
         this.outerRadiusRatio = outerRadiusRatio;
         this.maximumSpeed = maximumSpeed;
@@ -123,10 +131,16 @@ public final class ExperimentConfig {
         double spawnProbability = readDouble("spawnProbability", fixed, sweep, DEFAULT_SPAWN_PROBABILITY);
         int minimumAnticipationSpeed = readInt(
                 "minimumAnticipationSpeed", fixed, sweep, DEFAULT_MINIMUM_ANTICIPATION_SPEED);
-        long seed = readLong(root, "seed", DEFAULT_SEED);
+        SeedSetting seedSetting = readSeed(root);
+        long seed = seedSetting.value();
+        boolean randomSeed = seedSetting.random();
         int steps = readInt(root, "steps", DEFAULT_STEPS);
+        int repetitions = readInt(root, "repetitions", DEFAULT_REPETITIONS);
         if (steps < 0) {
             throw new IllegalArgumentException("steps must be non-negative.");
+        }
+        if (repetitions < 1) {
+            throw new IllegalArgumentException("repetitions must be at least 1.");
         }
 
         DoubleRange spawnProbabilityRange = readDoubleRange("spawnProbability", sweep);
@@ -137,6 +151,9 @@ public final class ExperimentConfig {
         boolean hasSweepRanges = spawnProbabilityRange != null || maximumSpeedRange != null
                 || laneChangeThresholdRange != null || minimumAnticipationSpeedRange != null;
         String mode = readMode(root, hasSweepRanges);
+        if (MODE_SINGLE.equals(mode) && repetitions > 1) {
+            throw new IllegalArgumentException("repetitions greater than 1 is only supported in sweep mode.");
+        }
         Path defaultOutput = MODE_SWEEP.equals(mode) ? DEFAULT_SWEEP_OUTPUT : DEFAULT_SINGLE_OUTPUT;
         Path outputCsv = readPath(root, "outputCsv", defaultOutput);
 
@@ -164,6 +181,8 @@ public final class ExperimentConfig {
                 outputCsv,
                 steps,
                 seed,
+                randomSeed,
+                repetitions,
                 outerRingCells,
                 outerRadiusRatio,
                 maximumSpeed,
@@ -177,13 +196,18 @@ public final class ExperimentConfig {
     }
 
     public SimulationConfig toSimulationConfig() {
+        long runSeed = randomSeed ? java.util.concurrent.ThreadLocalRandom.current().nextLong() : seed;
+        return toSimulationConfig(runSeed);
+    }
+
+    public SimulationConfig toSimulationConfig(long runSeed) {
         return new SimulationConfig(
                 outerRingCells,
                 outerRadiusRatio,
                 maximumSpeed,
                 laneChangeThresholdCells,
                 spawnProbability,
-                seed,
+                runSeed,
                 minimumAnticipationSpeed);
     }
 
@@ -210,6 +234,14 @@ public final class ExperimentConfig {
 
     public long seed() {
         return seed;
+    }
+
+    public boolean randomSeed() {
+        return randomSeed;
+    }
+
+    public int repetitions() {
+        return repetitions;
     }
 
     public DoubleRange spawnProbabilityRangeOrFixed() {
@@ -327,6 +359,34 @@ public final class ExperimentConfig {
             throw new IllegalArgumentException(key + " must be an integer.");
         }
         return (long) value;
+    }
+
+    private static SeedSetting readSeed(JsonObject object) {
+        if (!object.has("seed")) {
+            return new SeedSetting(DEFAULT_SEED, false);
+        }
+        if (object.get("seed").isJsonNull()) {
+            return new SeedSetting(0L, true);
+        }
+        JsonElement element = object.get("seed");
+        if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+            String value = element.getAsString().trim().toLowerCase(Locale.ROOT);
+            if ("random".equals(value)) {
+                return new SeedSetting(0L, true);
+            }
+            throw new IllegalArgumentException("seed must be an integer, null, or \"random\".");
+        }
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("seed must be an integer, null, or \"random\".");
+        }
+        double value = element.getAsDouble();
+        if (!Double.isFinite(value) || Math.rint(value) != value) {
+            throw new IllegalArgumentException("seed must be an integer, null, or \"random\".");
+        }
+        return new SeedSetting((long) value, false);
+    }
+
+    private record SeedSetting(long value, boolean random) {
     }
 
     private static double readDouble(JsonObject object, String key, double defaultValue) {
