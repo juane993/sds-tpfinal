@@ -1,0 +1,8 @@
+{
+  "mode": "sweep",
+  "outputCsv": "output_new/simulation-experiments.csv",
+  "steps": 1500,
+  "sweep": {
+    "spawnProbability": { "min": 0.10, "max": 0.60, "step": 0.1 }
+  }
+}
