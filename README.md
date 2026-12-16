@@ -213,9 +213,10 @@ To plot the stationary mean number of active vehicles (`<N>`) against a swept
 parameter, use `plot_mean_cars_vs_parameter.py`. Each configuration becomes one
 point: the mean across repetitions of the per-run time average of `N(t)`,
 counting only steps strictly greater than `--warmup` (800 by default). Steps
-without vehicle rows count as `N(t) = 0`, and runs that end at or before the
-warmup are ignored. A configuration with no post-warmup samples is reported and
-omitted from the graph.
+without vehicle rows count as `N(t) = 0`. Runs that freeze at or before the
+warmup are included by carrying their final active count forward to the largest
+summary step in the CSV. Error bars show ±1 sample SD of the per-run stationary
+means (no bar when only one repetition is usable).
 
 ```powershell
 python scripts\new\plot_mean_cars_vs_parameter.py output_new\simulation-experiments-iter.csv --parameter pgen --curves vmax --facet-by n_ant --warmup 800
@@ -228,6 +229,33 @@ choose the folder, and `--share-y` for a common Y range. Repetition metadata
 (`configurationId` and `repetition`) is used to average repetitions with equal
 weight; older CSVs without those columns are still supported by grouping runs
 whose parameters match.
+
+To study the traveled distance `LR`, use `plot_lr_frequency_polygon.py`. It
+builds a frequency polygon per parameter value, in the same faceted style as
+`plot_cars_in_simulation.py`. For each run, `Ne` is the number of completed
+vehicles with `step > warmup` and `LR < --lr-max`, and `Nu` is the number of
+vehicles still active at the end of the run
+(`totalSpawned - totalCompleted`). `LR` values (`distanceTravelledCells`) are
+binned (20 cells by default, `--bin-size`) only up to `--lr-max` (300 cells by
+default, rounded up to a whole bin). Completions at or above that cap are
+excluded from the graph and from the denominator; their count is reported on
+the console. Regular LR bins are normalized as `count / (Ne + Nu)`, and the
+final categorical bin on the right shows `Nu / (Ne + Nu)`, so configurations
+that get stuck are displayed instead of skipped. The resulting fractions are
+averaged bin-by-bin across repetitions with equal weight; error bars on the LR
+bins and the unfinished bin show ±1 sample SD. Only runs with neither a
+displayed completion nor an unfinished vehicle are skipped. The summary rows
+must contain `totalSpawned` and `totalCompleted`.
+
+```powershell
+python scripts\new\plot_lr_frequency_polygon.py output_new\simulation-experiments-iter.csv --curves pgen --facet-by vmax n_ant --warmup 800 --bin-size 20
+```
+
+This draws one graph per `(vmax, n_ant)` combination, with one polygon per
+`pgen`. Graphs are saved to `output\lr-frequency-polygon\` by default, with
+names such as `vmax-5_n_ant-21.png`. Use `--lr-max` to change the visible LR
+range, `--output-dir` to choose another folder, `--share-y` for a common Y
+range, and `--title` to override the graph title.
 
 ## Parameters and validation
 

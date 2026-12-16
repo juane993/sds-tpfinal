@@ -6,6 +6,10 @@ from collections import Counter
 
 
 SWEEP_REQUIRED_COLUMNS = {"recordType", "runId", "step", "vehicleId", "completed"}
+LR_REQUIRED_COLUMNS = {
+    "recordType", "runId", "step", "vehicleId", "completed",
+    "distanceTravelledCells", "segment", "totalSpawned", "totalCompleted",
+}
 PARAMETER_COLUMNS = (
     "spawnProbability",
     "maximumSpeed",
@@ -127,6 +131,160 @@ def group_runs_by_parameters(runs, parameters):
 
 def _slug_value(value):
     return "".join(character if character.isalnum() or character in "._-" else "_" for character in value)
+
+
+def load_completed_distances(csv_path, curve_parameter, minimum_step=0):
+    """Load per-run completed-vehicle distances (LR) from a sweep CSV.
+
+    Only completed snapshot rows with ``step > minimum_step`` are counted.
+    Each run also records ``unfinished_count`` from the summary row as
+    ``totalSpawned - totalCompleted`` (vehicles still active at run end).
+    Returns a dict with ``parameter`` (resolved curve parameter), metadata,
+    ``simulation_end`` and ``runs``.
+    """
+    runs = {}
+
+    def get_run(run_id):
+        if run_id not in runs:
+            runs[run_id] = {
+                "run_id": run_id,
+                "has_summary": False,
+                "steps": -1,
+                "params": {},
+                "configuration_id": None,
+                "repetition": None,
+                "seed": None,
+                "configuration_key": None,
+                "completed_distances": [],
+                "unfinished_count": 0,
+            }
+        return runs[run_id]
+
+    with csv_path.open("r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        fieldnames = reader.fieldnames or []
+        missing_columns = LR_REQUIRED_COLUMNS.difference(fieldnames)
+        if missing_columns:
+            raise ValueError(
+                f"CSV is missing required columns: {', '.join(sorted(missing_columns))}"
+            )
+
+        available_parameters = [
+            column for column in PARAMETER_COLUMNS
+            if column in fieldnames and fieldnames.index(column) < fieldnames.index("step")
+        ]
+        if not available_parameters:
+            raise ValueError("CSV does not contain sweep parameter columns before 'step'.")
+        selected = resolve_parameter(curve_parameter, available_parameters)
+
+        for line_number, row in enumerate(reader, start=2):
+            record_type = (row.get("recordType") or "").strip().lower()
+            if not record_type:
+                raise ValueError("recordType must not be empty")
+
+            run_id = int(row["runId"])
+            if run_id <= 0:
+                raise ValueError("runId must be positive")
+
+            if record_type == "summary":
+                steps = int(row["step"])
+                if steps < 0:
+                    raise ValueError("summary step count must be non-negative")
+                run = get_run(run_id)
+                if run["has_summary"]:
+                    raise ValueError("duplicate summary row for run")
+
+                params = {}
+                for name in available_parameters:
+                    raw_value = row.get(name)
+                    if raw_value is None or not raw_value.strip():
+                        raise ValueError(f"summary is missing {name}")
+                    params[name] = _parse_number(raw_value)
+
+                total_spawned = _parse_optional_int(row.get("totalSpawned"), "totalSpawned")
+                total_completed = _parse_optional_int(row.get("totalCompleted"), "totalCompleted")
+                if total_spawned is None or total_completed is None:
+                    raise ValueError("summary must define totalSpawned and totalCompleted")
+                if total_spawned < 0 or total_completed < 0:
+                    raise ValueError("totalSpawned and totalCompleted must be non-negative")
+                if total_completed > total_spawned:
+                    raise ValueError("totalCompleted cannot exceed totalSpawned")
+
+                run["has_summary"] = True
+                run["steps"] = steps
+                run["params"] = params
+                run["unfinished_count"] = total_spawned - total_completed
+                run["configuration_id"] = _parse_optional_int(
+                    row.get("configurationId"), "configurationId")
+                run["repetition"] = _parse_optional_int(row.get("repetition"), "repetition")
+                run["seed"] = _parse_optional_int(row.get("seed"), "seed")
+                if run["configuration_id"] is not None and run["configuration_id"] < 1:
+                    raise ValueError("configurationId must be positive")
+                if run["repetition"] is not None and run["repetition"] < 1:
+                    raise ValueError("repetition must be positive")
+                if run["configuration_id"] is not None:
+                    run["configuration_key"] = ("id", run["configuration_id"])
+                else:
+                    run["configuration_key"] = (
+                        "params",
+                        tuple((name, params[name]) for name in available_parameters),
+                    )
+                continue
+
+            if record_type != "snapshot":
+                raise ValueError("recordType must be summary or snapshot")
+
+            step = int(row["step"])
+            if step < 0:
+                raise ValueError("step must be non-negative")
+
+            completed_value = (row.get("completed") or "").strip().lower()
+            if completed_value not in {"true", "false"}:
+                raise ValueError("completed must be true or false")
+            if completed_value != "true":
+                continue
+            if (row.get("segment") or "").strip().lower() != "exit":
+                raise ValueError("completed vehicle is not on an exit")
+
+            run = get_run(run_id)
+            if step <= minimum_step:
+                continue
+
+            distance = int(row["distanceTravelledCells"])
+            if distance < 0:
+                raise ValueError("distanceTravelledCells must be non-negative")
+            run["completed_distances"].append(distance)
+
+    if not runs:
+        raise ValueError("CSV contains no sweep runs.")
+    for run_id, run in runs.items():
+        if not run["has_summary"]:
+            raise ValueError(f"Run {run_id} is missing a summary row.")
+        if not run["params"]:
+            raise ValueError(f"Run {run_id} is missing parameter values.")
+
+    varying_parameters = [
+        column for column in available_parameters
+        if len({run["params"][column] for run in runs.values()}) > 1
+    ]
+    if selected not in varying_parameters:
+        raise ValueError(f"Parameter {selected!r} does not vary across runs.")
+
+    ordered_runs = sorted(runs.values(), key=lambda run: run["run_id"])
+    simulation_end = max(run["steps"] for run in runs.values())
+    if minimum_step > 0 and simulation_end <= minimum_step:
+        raise ValueError(
+            f"No run ends after warmup step {minimum_step} "
+            f"(maximum run end is step {simulation_end})."
+        )
+
+    return {
+        "parameter": selected,
+        "parameter_columns": available_parameters,
+        "varying_parameters": varying_parameters,
+        "simulation_end": simulation_end,
+        "runs": ordered_runs,
+    }
 
 
 def load_sweep_runs(csv_path, parameter, minimum_step=0):
