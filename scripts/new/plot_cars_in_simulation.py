@@ -64,8 +64,8 @@ def _draw_graph(runs, labels, curve_parameter, output_path, title, x_max=None, y
         )
 
     axes.set_title(title or f"Active vehicles over time by {display_name(curve_parameter)}")
-    axes.set_xlabel("Simulation step")
-    axes.set_ylabel("Active vehicles (N)")
+    axes.set_xlabel("t")
+    axes.set_ylabel("N")
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
     axes.yaxis.set_major_locator(MaxNLocator(integer=True))
     if x_max is not None:

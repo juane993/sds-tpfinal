@@ -159,7 +159,7 @@ def _draw_graph(
 
     axes.set_title(title)
     axes.set_xlabel(display_name(x_parameter))
-    axes.set_ylabel(f"Mean active vehicles (<N>), t > {warmup}")
+    axes.set_ylabel(f"<N>")
     if y_max is not None:
         axes.set_ylim(0, max(1.0, y_max) * 1.05)
     else:
@@ -170,16 +170,7 @@ def _draw_graph(
             title=", ".join(display_name(parameter) for parameter in curve_parameters),
             fontsize="small",
         )
-    axes.text(
-        0.99,
-        0.02,
-        "Error bars: ±1 sample SD across repetitions",
-        transform=axes.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize="small",
-        color="0.35",
-    )
+
     figure.savefig(output_path, dpi=160)
     plt.close(figure)
 
