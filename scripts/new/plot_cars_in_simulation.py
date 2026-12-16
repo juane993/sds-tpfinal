@@ -28,15 +28,33 @@ from sweep_curve_support import (
 )
 
 
-def _draw_graph(runs, labels, curve_parameter, output_path, title, x_max=None, y_max=None):
+def _smooth(values, radius):
+    if radius <= 0 or len(values) < 2:
+        return list(values)
+    smoothed = []
+    last = len(values) - 1
+    for index in range(len(values)):
+        start = max(0, index - radius)
+        end = min(last, index + radius)
+        window = values[start:end + 1]
+        smoothed.append(sum(window) / len(window))
+    return smoothed
+
+
+def _series(run, smooth_radius):
+    steps = range(run["steps"] + 1)
+    counts = [run["active_by_step"].get(step, 0) for step in steps]
+    return steps, _smooth(counts, smooth_radius)
+
+
+def _draw_graph(runs, labels, curve_parameter, output_path, title, x_max=None, y_max=None, smooth_radius=2):
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     figure, axes = plt.subplots(figsize=(10, 5.5), constrained_layout=True)
     color_map = plt.get_cmap("viridis")
     denominator = max(len(runs) - 1, 1)
     for index, (run, label) in enumerate(zip(runs, labels)):
-        steps = range(run["steps"] + 1)
-        counts = [run["active_by_step"].get(step, 0) for step in steps]
+        steps, counts = _series(run, smooth_radius)
         axes.plot(
             steps,
             counts,
@@ -60,7 +78,7 @@ def _draw_graph(runs, labels, curve_parameter, output_path, title, x_max=None, y
     plt.close(figure)
 
 
-def plot_cars_in_simulation(data, output_path, title=None):
+def plot_cars_in_simulation(data, output_path, title=None, smooth_radius=2):
     runs = data["runs"]
     labels = [curve_label(run, data) for run in runs]
     _draw_graph(
@@ -69,10 +87,11 @@ def plot_cars_in_simulation(data, output_path, title=None):
         data["parameter"],
         output_path,
         title or f"Active vehicles over time by {display_name(data['parameter'])}",
+        smooth_radius=smooth_radius,
     )
 
 
-def plot_cars_in_simulation_facets(data, facet_parameters, output_dir, title=None, share_y=False):
+def plot_cars_in_simulation_facets(data, facet_parameters, output_dir, title=None, share_y=False, smooth_radius=2):
     curve_parameter = data["parameter"]
     groups = group_runs_by_parameters(data["runs"], facet_parameters)
     extra_parameters = [
@@ -83,7 +102,7 @@ def plot_cars_in_simulation_facets(data, facet_parameters, output_dir, title=Non
     y_max = None
     if share_y:
         y_max = max(
-            (max(run["active_by_step"].values(), default=0) for run in data["runs"]),
+            (max(_series(run, smooth_radius)[1], default=0) for run in data["runs"]),
             default=0,
         )
 
@@ -114,6 +133,7 @@ def plot_cars_in_simulation_facets(data, facet_parameters, output_dir, title=Non
             graph_title,
             x_max=x_max,
             y_max=y_max,
+            smooth_radius=smooth_radius,
         )
         saved_paths.append(output_path)
     return saved_paths
@@ -178,8 +198,17 @@ def main():
         action="store_true",
         help="Use the same Y range in every --curves graph.",
     )
+    parser.add_argument(
+        "--smooth-radius",
+        type=int,
+        default=2,
+        help="Centered moving-average radius in steps (default: 2 => 5-point window). Use 0 to disable.",
+    )
     parser.add_argument("--title")
     args = parser.parse_args()
+
+    if args.smooth_radius < 0:
+        parser.error("--smooth-radius must be non-negative.")
 
     try:
         if not is_sweep_csv(args.csv):
@@ -192,7 +221,7 @@ def main():
             output_path = args.output or Path(
                 "output", f"sweep-cars-in-simulation-{data['parameter']}.png"
             )
-            plot_cars_in_simulation(data, output_path, args.title)
+            plot_cars_in_simulation(data, output_path, args.title, args.smooth_radius)
             print(f"Active-vehicle graph saved to {output_path.resolve()}")
             return
 
@@ -208,6 +237,7 @@ def main():
             output_dir,
             args.title,
             args.share_y,
+            args.smooth_radius,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

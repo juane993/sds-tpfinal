@@ -257,6 +257,26 @@ names such as `vmax-5_n_ant-21.png`. Use `--lr-max` to change the visible LR
 range, `--output-dir` to choose another folder, `--share-y` for a common Y
 range, and `--title` to override the graph title.
 
+The travel time `T` can be studied with the analogous
+`plot_t_frequency_polygon.py`. For each completed vehicle, `T` is the number of
+steps between its first snapshot (its spawn step) and its completion snapshot.
+Only vehicles completing after `--warmup` are counted, using their full `T`
+even if they spawned earlier. The script uses the same conventions as the LR
+plot: bins are `--bin-size` steps wide (20 by default), values are shown only
+up to `--t-max` (300 by default, rounded up to a whole bin), values at or above
+the cap are excluded from the graph and denominator with their count reported
+on the console, and the rightmost unfinished bin uses
+`Nu = totalSpawned - totalCompleted`. Repetitions are averaged with equal
+weight and error bars show ±1 sample SD.
+
+```powershell
+python scripts\new\plot_t_frequency_polygon.py output_new\simulation-experiments-iter.csv --curves pgen --facet-by vmax n_ant --warmup 800 --bin-size 20
+```
+
+Graphs are saved to `output\t-frequency-polygon\` by default. Use `--t-max` to
+change the visible `T` range, `--output-dir`, `--share-y`, and `--title` as in
+the LR script.
+
 ## Parameters and validation
 
 `outerRingCells` (`#cells`) is the number of cells of the outer ring lane only
