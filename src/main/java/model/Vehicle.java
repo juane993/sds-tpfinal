@@ -7,6 +7,7 @@ public record Vehicle(
         Lane lane,
         int speed,
         int remainingToExit,
+        // TODO: distance Travelled is an observable!!!
         long distanceTravelledCells) {
     public Vehicle {
         if (id < 0 || origin < 0 || origin >= 4 || destination < 0 || destination >= 4) {
@@ -39,6 +40,7 @@ public record Vehicle(
                 destination,
                 lane,
                 newSpeed,
+                //TODO: shouldn't this be remainingToExit - newSpeed?
                 remainingToExit,
                 distanceTravelledCells + newSpeed);
     }

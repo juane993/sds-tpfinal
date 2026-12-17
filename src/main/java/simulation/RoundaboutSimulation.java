@@ -133,7 +133,7 @@ public final class RoundaboutSimulation {
         return renderLane(ring[lane.index()]);
     }
 
-    // Helper function. Prints in the terminal how is the simulation going. Might be unnecessary.
+    // TODO: remove this. Helper function. Prints in the terminal how is the simulation going.
     public String getState() {
         StringBuilder state = new StringBuilder();
         state.append(String.format(
@@ -164,7 +164,6 @@ public final class RoundaboutSimulation {
                 if (vehicle == null) {
                     continue;
                 }
-
                 if (vehicle.remainingToExit() == 0) {
                     if (lane == Lane.INNER) {
                         vehicle = vehicle.withRemainingToExit(ringLength(lane));
