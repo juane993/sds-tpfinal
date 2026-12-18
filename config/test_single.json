@@ -1,8 +1,0 @@
-{
-  "mode": "single",
-  "outputCsv": "output_new/simulation-experiments-single.csv",
-  "steps": 500,
-  "fixed": {
-    "spawnProbability": 0.8
-  }
-}
