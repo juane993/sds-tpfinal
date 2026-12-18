@@ -393,7 +393,6 @@ public final class RoundaboutSimulation {
                             vehicle.lane(),
                             destinationPosition,
                             speed,
-                            vehicle.distanceTravelledCells() + speed,
                             vehicle.origin(),
                             vehicle.destination(),
                             true));
@@ -488,7 +487,7 @@ public final class RoundaboutSimulation {
 
             // The ring lane is chosen when the vehicle enters the ring, not at spawn.
             approaches[arm][0] =
-                    new Vehicle(nextVehicleId++, arm, destination, Lane.OUTER, 0, 0, 0);
+                    new Vehicle(nextVehicleId++, arm, destination, Lane.OUTER, 0, 0);
             totalSpawned++;
         }
     }
@@ -550,7 +549,6 @@ public final class RoundaboutSimulation {
                         vehicle.lane(),
                         position,
                         vehicle.speed(),
-                        vehicle.distanceTravelledCells(),
                         vehicle.origin(),
                         vehicle.destination(),
                         false));

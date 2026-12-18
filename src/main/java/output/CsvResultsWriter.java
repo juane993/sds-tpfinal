@@ -34,11 +34,11 @@ public final class CsvResultsWriter implements Closeable {
         if (includeExperimentParameters) {
             writeRow("recordType", "runId", "spawnProbability", "maximumSpeed", "laneChangeThresholdCells",
                     "minimumAnticipationSpeed", "step", "vehicleId", "segment", "arm", "lane", "position",
-                    "velocity", "distanceTravelledCells", "origin", "destination", "completed", "totalSpawned",
+                    "velocity", "origin", "destination", "completed", "totalSpawned",
                     "totalCompleted", "configurationId", "repetition", "seed");
         } else {
             writeRow("step", "vehicleId", "segment", "arm", "lane", "position", "velocity",
-                    "distanceTravelledCells", "origin", "destination", "completed");
+                    "origin", "destination", "completed");
         }
     }
 
@@ -83,7 +83,6 @@ public final class CsvResultsWriter implements Closeable {
                         snapshot.lane().label(),
                         Integer.toString(snapshot.position()),
                         Integer.toString(snapshot.velocity()),
-                        Long.toString(snapshot.distanceTravelledCells()),
                         ARM_NAMES[snapshot.origin()],
                         ARM_NAMES[snapshot.destination()],
                         Boolean.toString(snapshot.completed()),
@@ -101,7 +100,6 @@ public final class CsvResultsWriter implements Closeable {
                         snapshot.lane().label(),
                         Integer.toString(snapshot.position()),
                         Integer.toString(snapshot.velocity()),
-                        Long.toString(snapshot.distanceTravelledCells()),
                         ARM_NAMES[snapshot.origin()],
                         ARM_NAMES[snapshot.destination()],
                         Boolean.toString(snapshot.completed()));
@@ -129,7 +127,6 @@ public final class CsvResultsWriter implements Closeable {
                 Integer.toString(config.laneChangeThresholdCells()),
                 Integer.toString(config.minimumAnticipationSpeed()),
                 Long.toString(simulation.getTimeStep()),
-                "",
                 "",
                 "",
                 "",

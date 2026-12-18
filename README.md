@@ -163,7 +163,7 @@ These scripts save `output\active-vehicles-by-step.png`,
 `output\completed-vehicles-by-step.png`, and
 `output\exited-vehicle-distances.png` by default. The completed-trip charts
 count only snapshots marked `completed=true`; the distance chart uses the
-vehicle's final `distanceTravelledCells` value.
+sum of the vehicle's recorded per-step velocities, grouped by vehicle ID.
 
 The active-vehicle and exit-statistics scripts also accept the sweep CSV. They
 keep each parameter combination separate and place one run per panel; they do
@@ -235,7 +235,8 @@ builds a frequency polygon per parameter value, in the same faceted style as
 `plot_cars_in_simulation.py`. For each run, `Ne` is the number of completed
 vehicles with `step > warmup` and `LR < --lr-max`, and `Nu` is the number of
 vehicles still active at the end of the run
-(`totalSpawned - totalCompleted`). `LR` values (`distanceTravelledCells`) are
+(`totalSpawned - totalCompleted`). `LR` values are calculated by summing each
+completed vehicle's recorded per-step velocities across its trajectory. They are
 binned (20 cells by default, `--bin-size`) only up to `--lr-max` (300 cells by
 default, rounded up to a whole bin). Completions at or above that cap are
 excluded from the graph and from the denominator; their count is reported on

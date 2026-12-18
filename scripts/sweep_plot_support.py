@@ -14,7 +14,8 @@ SWEEP_COLUMNS = {
     "step",
     "vehicleId",
     "segment",
-    "distanceTravelledCells",
+    "position",
+    "velocity",
     "completed",
     "totalSpawned",
     "totalCompleted",
@@ -40,6 +41,7 @@ def load_sweep_vehicle_data(csv_path):
                 "completed_distances": [],
                 "seen_active": set(),
                 "completed_vehicle_ids": set(),
+                "distance_by_vehicle": Counter(),
             }
         return runs[run_id]
 
@@ -94,17 +96,19 @@ def load_sweep_vehicle_data(csv_path):
 
                 step = int(row["step"])
                 vehicle_id = int(row["vehicleId"])
-                distance = int(row["distanceTravelledCells"])
+                position = int(row["position"])
+                velocity = int(row["velocity"])
                 completed_value = row["completed"].strip().lower()
                 if completed_value not in {"true", "false"}:
                     raise ValueError("completed must be true or false")
-                if step < 0 or vehicle_id < 0 or distance < 0:
-                    raise ValueError("step, vehicle ID, and distance must be non-negative")
+                if step < 0 or vehicle_id < 0 or position < 0 or velocity < 0:
+                    raise ValueError("step, vehicle ID, position, and velocity must be non-negative")
             except (AttributeError, TypeError, ValueError) as error:
                 raise ValueError(f"Invalid experiment record on CSV line {line_number}: {error}.") from error
 
             run = get_run(run_id)
             run["maximum_snapshot_step"] = max(run["maximum_snapshot_step"], step)
+            run["distance_by_vehicle"][vehicle_id] += velocity
             if completed_value == "true":
                 if row["segment"].strip().lower() != "exit":
                     raise ValueError(f"Completed vehicle is not on an exit on CSV line {line_number}.")
@@ -112,7 +116,7 @@ def load_sweep_vehicle_data(csv_path):
                     raise ValueError(f"Duplicate completed vehicle on CSV line {line_number}.")
                 run["completed_vehicle_ids"].add(vehicle_id)
                 run["completed_by_step"][step] += 1
-                run["completed_distances"].append(distance)
+                run["completed_distances"].append(run["distance_by_vehicle"][vehicle_id])
             else:
                 vehicle_key = (step, vehicle_id)
                 if vehicle_key in run["seen_active"]:

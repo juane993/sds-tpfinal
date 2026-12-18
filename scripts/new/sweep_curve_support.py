@@ -8,7 +8,7 @@ from collections import Counter
 SWEEP_REQUIRED_COLUMNS = {"recordType", "runId", "step", "vehicleId", "completed"}
 LR_REQUIRED_COLUMNS = {
     "recordType", "runId", "step", "vehicleId", "completed",
-    "distanceTravelledCells", "segment", "totalSpawned", "totalCompleted",
+    "position", "velocity", "segment", "totalSpawned", "totalCompleted",
 }
 T_REQUIRED_COLUMNS = {
     "recordType", "runId", "step", "vehicleId", "completed",
@@ -160,6 +160,7 @@ def load_completed_distances(csv_path, curve_parameter, minimum_step=0):
                 "seed": None,
                 "configuration_key": None,
                 "completed_distances": [],
+                "distance_by_vehicle": {},
                 "unfinished_count": 0,
             }
         return runs[run_id]
@@ -239,25 +240,30 @@ def load_completed_distances(csv_path, curve_parameter, minimum_step=0):
                 raise ValueError("recordType must be summary or snapshot")
 
             step = int(row["step"])
-            if step < 0:
-                raise ValueError("step must be non-negative")
+            vehicle_id = int(row["vehicleId"])
+            if step < 0 or vehicle_id < 0:
+                raise ValueError("step and vehicle ID must be non-negative")
 
             completed_value = (row.get("completed") or "").strip().lower()
             if completed_value not in {"true", "false"}:
                 raise ValueError("completed must be true or false")
+            position = int(row["position"])
+            velocity = int(row["velocity"])
+            if position < 0 or velocity < 0:
+                raise ValueError("position and velocity must be non-negative")
+            run = get_run(run_id)
+            run["distance_by_vehicle"][vehicle_id] = (
+                run["distance_by_vehicle"].get(vehicle_id, 0) + velocity
+            )
             if completed_value != "true":
                 continue
             if (row.get("segment") or "").strip().lower() != "exit":
                 raise ValueError("completed vehicle is not on an exit")
 
-            run = get_run(run_id)
             if step <= minimum_step:
                 continue
 
-            distance = int(row["distanceTravelledCells"])
-            if distance < 0:
-                raise ValueError("distanceTravelledCells must be non-negative")
-            run["completed_distances"].append(distance)
+            run["completed_distances"].append(run["distance_by_vehicle"][vehicle_id])
 
     if not runs:
         raise ValueError("CSV contains no sweep runs.")

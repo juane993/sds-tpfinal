@@ -86,8 +86,8 @@ class SimulationExperimentRunnerTest {
         String summary = Files.readAllLines(outputPath).get(1);
         String[] fields = summary.split(",", -1);
         assertEquals("summary", fields[0]);
+        assertEquals("0", fields[16]);
         assertEquals("0", fields[17]);
-        assertEquals("0", fields[18]);
     }
 
     @Test
@@ -181,9 +181,9 @@ class SimulationExperimentRunnerTest {
         for (int index = 0; index < summaries.size(); index++) {
             String[] fields = summaries.get(index).split(",", -1);
             assertEquals(Integer.toString(index + 1), fields[1]);
-            assertEquals(expectedConfigurationIds[index], fields[19]);
-            assertEquals(expectedRepetitions[index], fields[20]);
-            assertEquals(expectedSeeds[index], fields[21]);
+            assertEquals(expectedConfigurationIds[index], fields[18]);
+            assertEquals(expectedRepetitions[index], fields[19]);
+            assertEquals(expectedSeeds[index], fields[20]);
         }
     }
 }

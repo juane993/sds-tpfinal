@@ -16,7 +16,7 @@ from matplotlib.ticker import MaxNLocator
 from sweep_plot_support import create_sweep_subplots, is_sweep_csv, load_sweep_vehicle_data
 
 
-REQUIRED_COLUMNS = {"step", "vehicleId", "segment", "distanceTravelledCells", "completed"}
+REQUIRED_COLUMNS = {"step", "vehicleId", "segment", "position", "velocity", "completed"}
 
 
 def load_completed_vehicle_data(csv_path):
@@ -26,6 +26,7 @@ def load_completed_vehicle_data(csv_path):
     completed_by_step = Counter()
     completed_distances = []
     completed_vehicle_ids = set()
+    distance_by_vehicle = Counter()
     maximum_step = -1
 
     with csv_path.open("r", newline="", encoding="utf-8-sig") as csv_file:
@@ -38,16 +39,18 @@ def load_completed_vehicle_data(csv_path):
             try:
                 step = int(row["step"])
                 vehicle_id = int(row["vehicleId"])
-                distance = int(row["distanceTravelledCells"])
+                position = int(row["position"])
+                velocity = int(row["velocity"])
                 completed_value = row["completed"].strip().lower()
             except (AttributeError, TypeError, ValueError) as error:
                 raise ValueError(f"Invalid vehicle record on CSV line {line_number}.") from error
 
             if completed_value not in {"true", "false"}:
                 raise ValueError(f"Invalid completion value on CSV line {line_number}.")
-            if step < 0 or vehicle_id < 0 or distance < 0:
-                raise ValueError(f"Negative timestep, vehicle ID, or distance on CSV line {line_number}.")
+            if step < 0 or vehicle_id < 0 or position < 0 or velocity < 0:
+                raise ValueError(f"Negative timestep, vehicle ID, position, or velocity on CSV line {line_number}.")
             maximum_step = max(maximum_step, step)
+            distance_by_vehicle[vehicle_id] += velocity
 
             if completed_value == "true":
                 if row["segment"].strip().lower() != "exit":
@@ -56,7 +59,7 @@ def load_completed_vehicle_data(csv_path):
                     raise ValueError(f"Duplicate completed vehicle on CSV line {line_number}.")
                 completed_vehicle_ids.add(vehicle_id)
                 completed_by_step[step] += 1
-                completed_distances.append(distance)
+                completed_distances.append(distance_by_vehicle[vehicle_id])
 
     if maximum_step < 0:
         raise ValueError("CSV contains no vehicle records; cannot determine the simulation timeline.")
